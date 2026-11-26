@@ -44,11 +44,14 @@ jobs:
       - name: Set up Java 21
         uses: ./.github/actions/java
 
+      - name: Set up Maven
+        uses: ./.github/actions/maven
+
       - name: Build Console
         run: chmod +x build.sh && ./build.sh -p c
 
       - name: Upload Console tarball
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: cmt-console-tarball
           path: target/CUBRID-Migration-Toolkit-console-*.tar.gz
@@ -65,6 +68,9 @@ jobs:
 
       - name: Set up Java 21
         uses: ./.github/actions/java
+
+      - name: Set up Maven
+        uses: ./.github/actions/maven
 
       - name: Build Desktop
         run: chmod +x build.sh && ./build.sh -p d
@@ -83,6 +89,9 @@ jobs:
       - name: Set up Java 21
         uses: ./.github/actions/java
 
+      - name: Set up Maven
+        uses: ./.github/actions/maven
+
       - name: List the unit test cases
         run: |
           set -euo pipefail
@@ -96,7 +105,7 @@ jobs:
             -o catalog-unit.json
 
       - name: Upload the unit catalog
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: catalog-unit
           path: catalog-unit.json
@@ -112,6 +121,9 @@ jobs:
 
       - name: Set up Java 21
         uses: ./.github/actions/java
+
+      - name: Set up Maven
+        uses: ./.github/actions/maven
 
       - name: List the e2e test cases
         run: |
@@ -150,7 +162,7 @@ jobs:
             "${selected[@]}" -o catalog-e2e.json
 
       - name: Upload the e2e catalog
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: catalog-e2e
           path: catalog-e2e.json
@@ -168,12 +180,15 @@ jobs:
       - name: Set up Java 21
         uses: ./.github/actions/java
 
+      - name: Set up Maven
+        uses: ./.github/actions/maven
+
       - name: Run unit tests
         run: mvn -B -Punit-test test
 
       - name: Upload Surefire Reports
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: surefire-reports-unit
           path: tests/unit-test/target/surefire-reports/**
@@ -181,7 +196,7 @@ jobs:
 
       - name: Upload unit Allure results
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: allure-unit-test
           path: tests/unit-test/target/allure-results/**
@@ -189,7 +204,7 @@ jobs:
 
       - name: Upload unit test report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: otr-unit-test
           path: tests/unit-test/target/open-test-report/**
@@ -229,8 +244,11 @@ jobs:
       - name: Set up Java 21
         uses: ./.github/actions/java
 
+      - name: Set up Maven
+        uses: ./.github/actions/maven
+
       - name: Download Console tarball
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: cmt-console-tarball
           path: target
@@ -260,7 +278,7 @@ jobs:
             -Dorg.fusesource.jansi.Ansi.disable=true
 
       - name: Publish Test Results
-        uses: EnricoMi/publish-unit-test-result-action@d0a4676d0e0b938bc201470d88276b7c74c712b3  # v2.24.0
+        uses: EnricoMi/publish-unit-test-result-action@da5b7be67623cd59bbbd1a0ce4f022050a55605f  # v2.26.0
         if: always()
         continue-on-error: true
         with:
@@ -274,7 +292,7 @@ jobs:
 
       - name: Upload Surefire Reports
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: surefire-reports-${{ matrix.name }}
           path: tests/e2e/target/surefire-reports/**
@@ -282,7 +300,7 @@ jobs:
 
       - name: Upload e2e test report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: otr-e2e-${{ matrix.name }}
           path: tests/e2e/target/open-test-report/**
@@ -290,7 +308,7 @@ jobs:
 
       - name: Upload e2e Allure results
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: allure-e2e-${{ matrix.name }}
           path: tests/e2e/target/allure-results/**
@@ -298,7 +316,7 @@ jobs:
 
       - name: Upload E2E Failure Artifacts
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: e2e-failure-artifacts-${{ matrix.name }}
           path: tests/e2e/target/e2e/**
@@ -488,7 +506,7 @@ jobs:
       # that is what checks the report can be built at all, and reads the summary instead.
       - name: Upload the site
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: site
           path: ${{ runner.temp }}/site
@@ -496,7 +514,7 @@ jobs:
 
       - name: Upload status
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: status
           path: |
