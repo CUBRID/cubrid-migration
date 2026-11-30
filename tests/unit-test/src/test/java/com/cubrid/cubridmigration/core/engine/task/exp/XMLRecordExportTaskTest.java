@@ -39,9 +39,9 @@ import com.cubrid.cubridmigration.core.dbobject.Record;
 import com.cubrid.cubridmigration.core.engine.IMigrationEventHandler;
 import com.cubrid.cubridmigration.core.engine.MigrationContext;
 import com.cubrid.cubridmigration.core.engine.MigrationStatusManager;
+import com.cubrid.cubridmigration.core.engine.RecordExportedListener;
 import com.cubrid.cubridmigration.core.engine.config.SourceEntryTableConfig;
 import com.cubrid.cubridmigration.core.engine.executors.IRunnableExecutor;
-import com.cubrid.cubridmigration.core.engine.RecordExportedListener;
 import com.cubrid.cubridmigration.core.engine.exporter.IMigrationExporter;
 import com.cubrid.cubridmigration.core.engine.task.ImportTask;
 import com.cubrid.cubridmigration.core.engine.task.MigrationTaskFactory;
@@ -67,14 +67,13 @@ class XMLRecordExportTaskTest {
 
         IMigrationExporter exporter = mock(IMigrationExporter.class);
         doAnswer(
-                invocation -> {
-                    RecordExportedListener listener = invocation.getArgument(
-                            0,
-                            RecordExportedListener.class);
-                    listener.processRecords(table, records);
-                    listener.endExportTable(table);
-                    return null;
-                })
+                        invocation -> {
+                            RecordExportedListener listener =
+                                    invocation.getArgument(0, RecordExportedListener.class);
+                            listener.processRecords(table, records);
+                            listener.endExportTable(table);
+                            return null;
+                        })
                 .when(exporter)
                 .exportAllRecords(any());
 
