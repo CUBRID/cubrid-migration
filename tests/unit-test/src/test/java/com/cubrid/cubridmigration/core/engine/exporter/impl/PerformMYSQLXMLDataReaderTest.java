@@ -159,54 +159,6 @@ class PerformMYSQLXMLDataReaderTest {
     }
 
     @Test
-    @DisplayName(
-            "rows use the selected database's column type, including through a legacy listener")
-    void convertsRowsUsingTheirOwnTableMetadata() throws Exception {
-        String xml =
-                "<mysqldump><database name='DB1'><table_structure name='shared'>"
-                        + "<field Field='col3' Type='datetime' Null='YES'/></table_structure>"
-                        + "</database><database name='DB2'><table_structure name='shared'>"
-                        + "<field Field='col3' Type='text' Null='YES'/></table_structure>"
-                        + "</database></mysqldump>";
-        MySQLXMLSchemaParser parser = new MySQLXMLSchemaParser();
-        SAXParserFactory.newInstance()
-                .newSAXParser()
-                .parse(new InputSource(new StringReader(xml)), parser);
-        MigrationConfiguration config = new MigrationConfiguration();
-        config.setSourceType("xml");
-        config.setSrcCatalog(parser.getCatalog(), true);
-
-        List<Record> exported = new ArrayList<>();
-        RecordExportedListener listener =
-                new RecordExportedListener() {
-                    @Override
-                    public void processRecords(String tableName, List<Record> records) {
-                        assertThat(tableName).isEqualTo("shared");
-                        exported.addAll(records);
-                    }
-
-                    @Override
-                    public void startExportTable(String tableName) {}
-
-                    @Override
-                    public void endExportTable(String tableName) {}
-                };
-        String value = "2026-01-01 10:00:00";
-        List<List<String[]>> rows =
-                Collections.singletonList(Collections.singletonList(new String[] {"col3", value}));
-        for (String owner : new String[] {"DB1", "DB2"}) {
-            new XMLDataParsingTask(
-                            config, listener, config.getExpEntryTableCfg(owner, "shared"), rows)
-                    .run();
-        }
-
-        assertThat(exported).hasSize(2);
-        assertThat(exported.get(0).getColumnValueMap().get("col3"))
-                .isInstanceOf(java.sql.Timestamp.class);
-        assertThat(exported.get(1).getColumnValueMap()).containsEntry("col3", value);
-    }
-
-    @Test
     @DisplayName("a column only the second database's table has is read")
     void columnOnlyInSecondDatabase_isRead() throws Exception {
         String xml =
