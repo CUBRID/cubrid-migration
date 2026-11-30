@@ -51,16 +51,20 @@ import com.cubrid.cubridmigration.core.engine.config.SourceTableConfig;
 import com.cubrid.cubridmigration.core.engine.executors.IRunnableExecutor;
 import com.cubrid.cubridmigration.core.engine.task.RunnableResultHandler;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
+@DisplayName("LoadFileImporter")
 class LoadFileImporterTest {
     @Test
+    @DisplayName("importRecords() uses the target table from the mapped owner")
     void importRecords_usesTargetTableFromMappedOwner(@TempDir Path dir) {
         MigrationConfiguration config = new MigrationConfiguration();
         config.setSourceType(MigrationConfiguration.XML);
@@ -99,6 +103,7 @@ class LoadFileImporterTest {
     }
 
     @Test
+    @DisplayName("same-named XML tables are written under their own class headers")
     void handleDataFile_keepsSameNamedXmlTablesUnderTheirOwnClassHeaders(@TempDir Path dir)
             throws Exception {
         Catalog catalog = new Catalog();
@@ -148,7 +153,7 @@ class LoadFileImporterTest {
             importer.handleDataFile(batch.toString(), table, 2, 2);
         }
         try (Stream<Path> paths = Files.list(dir.resolve("dump/objects"))) {
-            List<List<String>> contents = new java.util.ArrayList<>();
+            List<List<String>> contents = new ArrayList<>();
             for (Path file : paths.toList()) {
                 contents.add(Files.readAllLines(file));
             }
