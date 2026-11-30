@@ -266,35 +266,52 @@ class MigrationConfigurationTest {
         @Test
         @DisplayName("column mapping resolves a shared target name under the selected owner")
         void resolvesColumnUnderMappedTargetOwner() {
+            MigrationConfiguration config = configWithSharedTargetTables();
+            SourceColumnConfig column = mappedColumn("DB2");
+
+            assertThat(config.getTargetColumnSchema(column))
+                    .isSameAs(config.getTargetTableSchema("DB2", "shared").getColumnByName("col3"));
+            assertThat(config.getTargetColumnSchema(mappedColumn(null)))
+                    .isSameAs(config.getTargetTableSchema("shared").getColumnByName("col3"));
+            assertThat(config.getTargetColumnSchema(mappedColumn("missing"))).isNull();
+        }
+
+        @Test
+        @DisplayName("changeTarget renames the column under the selected owner only")
+        void changeTarget_renamesColumnUnderMappedTargetOwner() {
+            MigrationConfiguration config = configWithSharedTargetTables();
+            SourceColumnConfig column = mappedColumn("DB2");
+
+            config.changeTarget(column, "renamed");
+
+            assertThat(config.getTargetTableSchema("shared").getColumnByName("col3")).isNotNull();
+            assertThat(config.getTargetTableSchema("DB2", "shared").getColumnByName("renamed"))
+                    .isNotNull();
+        }
+
+        private MigrationConfiguration configWithSharedTargetTables() {
             MigrationConfiguration config = new MigrationConfiguration();
-            Table first = new Table();
-            first.setName("shared");
-            Column firstColumn = new Column(first);
-            firstColumn.setName("col3");
-            first.addColumn(firstColumn);
-            config.addTargetTableSchema(first);
+            config.addTargetTableSchema(targetTable("", "shared", "col3"));
+            config.addTargetTableSchema(targetTable("DB2", "shared", "col3"));
+            return config;
+        }
 
-            Table second = new Table();
-            second.setName("shared");
-            second.setOwner("db2");
-            Column secondColumn = new Column(second);
-            secondColumn.setName("col3");
-            second.addColumn(secondColumn);
-            config.addTargetTableSchema(second);
+        private Table targetTable(String owner, String name, String columnName) {
+            Table table = new Table();
+            table.setOwner(owner);
+            table.setName(name);
+            Column column = new Column(table);
+            column.setName(columnName);
+            table.addColumn(column);
+            return table;
+        }
 
+        private SourceColumnConfig mappedColumn(String owner) {
             SourceEntryTableConfig mapping = new SourceEntryTableConfig();
             mapping.setTarget("shared");
+            mapping.setTargetOwner(owner);
             mapping.addColumnConfig("source_col", "col3", true);
-            SourceColumnConfig column = mapping.getColumnConfig("source_col");
-
-            assertThat(config.getTargetColumnSchema(column)).isSameAs(firstColumn);
-            mapping.setTargetOwner("DB2");
-            assertThat(config.getTargetColumnSchema(column)).isSameAs(secondColumn);
-            config.changeTarget(column, "renamed");
-            assertThat(firstColumn.getName()).isEqualTo("col3");
-            assertThat(secondColumn.getName()).isEqualTo("renamed");
-            mapping.setTargetOwner("missing");
-            assertThat(config.getTargetColumnSchema(column)).isNull();
+            return mapping.getColumnConfig("source_col");
         }
 
         private Object target(
