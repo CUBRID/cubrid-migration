@@ -1839,17 +1839,17 @@ class MigrationConfigurationTest {
             Catalog catalog = new Catalog();
             catalog.setName("DB1");
             catalog.setDatabaseType(DatabaseType.MYSQL);
-            addTableWithColumn(catalog, "DB1", "TB1", "datetime");
-            addTableWithColumn(catalog, "DB2", "TB2", "text");
+            addTableWithColumn(catalog, "DB1", "shared", "datetime");
+            addTableWithColumn(catalog, "DB2", "shared", "text");
 
             config.setSrcCatalog(catalog, false);
 
-            SourceColumnConfig columnConfig = config.getExpColumnCfg("DB2", "TB2", "col3");
-            Column sourceColumn = config.getSrcColumnSchema("DB2", "TB2", "col3");
+            SourceColumnConfig columnConfig = config.getExpColumnCfg("DB2", "shared", "col3");
+            Column sourceColumn = config.getSrcColumnSchema("DB2", "shared", "col3");
 
             assertThat(columnConfig).isNotNull();
             assertThat(columnConfig.getParent().getOwner()).isEqualTo("DB2");
-            assertThat(sourceColumn.getTableOrView().getName()).isEqualTo("TB2");
+            assertThat(sourceColumn.getTableOrView().getName()).isEqualTo("shared");
             assertThat(sourceColumn.getShownDataType()).isEqualTo("text");
         }
 
