@@ -59,6 +59,7 @@ public class PerformMYSQLXMLDataReader extends DefaultHandler {
     // private static final String ATTR_XSI_TYPE = "xsi:type";
     private static final String VALUE_TRUE = "true";
     // private static final String VALUE_XS_HEX_BINARY = "xs:hexBinary";
+    private static final String TAG_DATABASE = "database";
     private static final String TAG_FIELD = "field";
     private static final String TAG_ROW = "row";
     private static final String TAG_TABLE_DATA = "table_data";
@@ -175,7 +176,7 @@ public class PerformMYSQLXMLDataReader extends DefaultHandler {
     public void startElement(String uri, String localName, String qName, Attributes attributes)
             throws SAXException {
         String attrName = attributes.getValue(ATTR_NAME);
-        if ("database".equals(qName)) {
+        if (TAG_DATABASE.equals(qName)) {
             sourceSchemaName = attrName;
         } else if (TAG_TABLE_DATA.equals(qName)) {
             SourceEntryTableConfig st = config.getExpEntryTableCfg(sourceSchemaName, attrName);

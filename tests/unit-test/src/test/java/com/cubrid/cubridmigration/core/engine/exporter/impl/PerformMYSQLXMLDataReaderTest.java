@@ -30,11 +30,16 @@
 package com.cubrid.cubridmigration.core.engine.exporter.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 
 import com.cubrid.cubridmigration.core.dbobject.Record;
+import com.cubrid.cubridmigration.core.engine.MigrationStatusManager;
 import com.cubrid.cubridmigration.core.engine.RecordExportedListener;
 import com.cubrid.cubridmigration.core.engine.config.MigrationConfiguration;
 import com.cubrid.cubridmigration.core.engine.config.SourceEntryTableConfig;
+import com.cubrid.cubridmigration.core.engine.executors.IRunnableExecutor;
 import com.cubrid.cubridmigration.mysql.meta.MySQLXMLSchemaParser;
 
 import org.junit.jupiter.api.DisplayName;
@@ -199,6 +204,66 @@ class PerformMYSQLXMLDataReaderTest {
         assertThat(exported.get(0).getColumnValueMap().get("col3"))
                 .isInstanceOf(java.sql.Timestamp.class);
         assertThat(exported.get(1).getColumnValueMap()).containsEntry("col3", value);
+    }
+
+    @Test
+    @DisplayName("a column only the second database's table has is read")
+    void columnOnlyInSecondDatabase_isRead() throws Exception {
+        String xml =
+                "<mysqldump><database name='DB1'><table_structure name='shared'>"
+                        + "<field Field='col_a' Type='varchar(10)' Null='YES'/></table_structure>"
+                        + "</database><database name='DB2'><table_structure name='shared'>"
+                        + "<field Field='col_b' Type='varchar(10)' Null='YES'/></table_structure>"
+                        + "<table_data name='shared'><row><field name='col_b'>x</field></row>"
+                        + "</table_data></database></mysqldump>";
+        MySQLXMLSchemaParser parser = new MySQLXMLSchemaParser();
+        SAXParserFactory.newInstance()
+                .newSAXParser()
+                .parse(new InputSource(new StringReader(xml)), parser);
+        MigrationConfiguration config = new MigrationConfiguration();
+        config.setSourceType("xml");
+        config.setSrcCatalog(parser.getCatalog(), true);
+
+        List<String> owners = new ArrayList<>();
+        List<Record> exported = new ArrayList<>();
+        IRunnableExecutor executor = mock(IRunnableExecutor.class);
+        doAnswer(
+                        call -> {
+                            call.getArgument(0, Runnable.class).run();
+                            return null;
+                        })
+                .when(executor)
+                .execute(any());
+        PerformMYSQLXMLDataReader reader = new PerformMYSQLXMLDataReader();
+        reader.setConfig(config);
+        reader.setExecutor(executor);
+        reader.setStatusManager(mock(MigrationStatusManager.class));
+        reader.setInvalidateChars(Collections.emptyList());
+        reader.setOneNewRecord(
+                new RecordExportedListener() {
+                    @Override
+                    public void processRecords(String tableName, List<Record> records) {}
+
+                    @Override
+                    public void startExportTable(String tableName) {}
+
+                    @Override
+                    public void endExportTable(String tableName) {}
+
+                    @Override
+                    public void processRecords(SourceEntryTableConfig table, List<Record> records) {
+                        owners.add(table.getOwner());
+                        exported.addAll(records);
+                    }
+                });
+
+        SAXParserFactory.newInstance()
+                .newSAXParser()
+                .parse(new InputSource(new StringReader(xml)), reader);
+
+        assertThat(owners).containsExactly("DB2");
+        assertThat(exported).hasSize(1);
+        assertThat(exported.get(0).getColumnValueMap()).containsEntry("col_b", "x");
     }
 
     private static SourceEntryTableConfig sourceTable(String owner, String name) {
