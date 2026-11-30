@@ -85,6 +85,22 @@ class MigrationConfigurationTest {
     @DisplayName("source selection lookup")
     class SourceSelectionLookup {
 
+        @Test
+        @DisplayName("an owner match wins over an owner-less config listed before it")
+        void ownerMatch_winsOverAnEarlierOwnerlessConfig() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            SourceEntryTableConfig ownerless = new SourceEntryTableConfig();
+            ownerless.setName("shared");
+            config.addExpEntryTableCfg(ownerless);
+            SourceEntryTableConfig db2 = new SourceEntryTableConfig();
+            db2.setOwner("DB2");
+            db2.setName("shared");
+            config.addExpEntryTableCfg(db2);
+
+            assertThat(config.getExpEntryTableCfg("DB2", "shared")).isSameAs(db2);
+            assertThat(config.getExpEntryTableCfg("DB1", "shared")).isSameAs(ownerless);
+        }
+
         @ParameterizedTest(name = "[{index}] {0}: schema={1} name={2} -> {3}")
         @DisplayName(
                 "an object is selected under one schema and name, and each kind decides for"
