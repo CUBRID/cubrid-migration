@@ -196,50 +196,53 @@ public class LoadFileImporter extends OfflineImporter {
      * @param tableKey the table's key in {@link #tableFiles}
      */
     private void tryFinalMerge(String tableKey) {
-        final CurrentDataFileInfo es;
         final String fileTableFullName;
         final String fileFullName;
+        final boolean flushXlsx;
+
         synchronized (lockObj) {
-            es = tableFiles.get(tableKey);
+            final CurrentDataFileInfo es = tableFiles.get(tableKey);
             if (es == null) {
+                return;
+            }
+            final SourceTableConfig stc = es.stc;
+            final MigrationStatusManager sm = mrManager.getStatusMgr();
+            final String owner = stc.getOwner();
+            final String name = stc.getName();
+            if (config.targetIsCSV()
+                    || config.targetIsXLS()
+                    || config.targetIsXLSX()
+                    || config.isOneTableOneFile()) {
+                if (!config.targetIsXLSX()) {
+                    return;
+                }
+                flushXlsx = true;
+            } else {
+                final Table st;
+                if (stc instanceof SourceSQLTableConfig) {
+                    st = config.getSrcSQLSchema(name);
+                } else {
+                    st = config.getSrcTableSchema(owner, name);
+                }
+                if (null == st) {
+                    return;
+                }
+                flushXlsx = false;
+            }
+            if (!finalMergeGate.tryAcquire(
+                    tableKey,
+                    sm.getExpFlag(owner, name),
+                    sm.getExpCount(owner, name),
+                    sm.getImpCount(owner, name))) {
                 return;
             }
             fileTableFullName = es.fileTableFullName;
             fileFullName = es.fileFullName;
         }
-        final SourceTableConfig stc = es.stc;
-        final MigrationStatusManager sm = mrManager.getStatusMgr();
-        final String owner = stc.getOwner();
-        final String name = stc.getName();
-        if (config.targetIsCSV()
-                || config.targetIsXLS()
-                || config.targetIsXLSX()
-                || config.isOneTableOneFile()) {
-            if (config.targetIsXLSX()
-                    && finalMergeGate.tryAcquire(
-                            tableKey,
-                            sm.getExpFlag(owner, name),
-                            sm.getExpCount(owner, name),
-                            sm.getImpCount(owner, name))) {
-                FileMergeRunnable.flushAndCloseXLSX(fileTableFullName);
-            }
-            return;
-        }
-        final Table st;
-        if (stc instanceof SourceSQLTableConfig) {
-            st = config.getSrcSQLSchema(name);
+        if (flushXlsx) {
+            flushAndCloseXlsx(fileTableFullName);
         } else {
-            st = config.getSrcTableSchema(owner, name);
-        }
-        if (null == st) {
-            return;
-        }
-        // If it is the last merging, merge data files to one data file
-        if (finalMergeGate.tryAcquire(
-                tableKey,
-                sm.getExpFlag(owner, name),
-                sm.getExpCount(owner, name),
-                sm.getImpCount(owner, name))) {
+            // If it is the last merging, merge data files to one data file
             executeTask(fileTableFullName, fileFullName, null, true, false);
         }
     }
@@ -267,6 +270,16 @@ public class LoadFileImporter extends OfflineImporter {
                         listener,
                         deleteFile,
                         isSchemaFile || (!config.targetIsXLS() && !config.targetIsXLSX())));
+    }
+
+    /**
+     * Saves and closes an XLSX file. Its own method so that a test can see which file is saved at
+     * which moment.
+     *
+     * @param fileFullName the XLSX file to save
+     */
+    protected void flushAndCloseXlsx(String fileFullName) {
+        FileMergeRunnable.flushAndCloseXLSX(fileFullName);
     }
 
     /** Ensure header exists at the top of a target data file. */
@@ -333,7 +346,7 @@ public class LoadFileImporter extends OfflineImporter {
                 // Full name will be changed.
                 es.nextFile();
                 if (config.targetIsXLSX()) {
-                    FileMergeRunnable.flushAndCloseXLSX(prevFile);
+                    flushAndCloseXlsx(prevFile);
                 }
             }
             final String fileTableFullName = es.fileTableFullName;
