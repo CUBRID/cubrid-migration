@@ -1989,6 +1989,35 @@ class MigrationConfigurationTest {
             assertThat(config.getTargetSchemaFileName("hr")).isEqualTo("/out/pre/hr_schema");
         }
 
+        @Test
+        @DisplayName("same-named tables from separate XML databases get distinct data file paths")
+        void multiDatabaseXMLDump_namesEachTableDataFileByItsDatabase() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.setSourceType(MigrationConfiguration.XML);
+            config.setDestTypeName("unload");
+
+            Catalog catalog = new Catalog();
+            catalog.setName("dump");
+            catalog.setDatabaseType(DatabaseType.MYSQL);
+            for (String databaseName : Arrays.asList("DB1", "DB2")) {
+                Schema schema = new Schema();
+                schema.setName(databaseName);
+                Table table = new Table();
+                table.setOwner(databaseName);
+                table.setName("shared");
+                schema.addTable(table);
+                catalog.addSchema(schema);
+            }
+            config.setSrcCatalog(catalog, false);
+            config.setExp2FileOuput("pre", "/out", "UTF-8");
+
+            config.createDumpfile(false, true);
+
+            assertThat(config.getTargetTableDataFileName("dump"))
+                    .anySatisfy(path -> assertThat(path).contains("DB1.shared"))
+                    .anySatisfy(path -> assertThat(path).contains("DB2.shared"));
+        }
+
         private MigrationConfiguration configWritingToFiles() {
             MigrationConfiguration config = new MigrationConfiguration();
             config.setDestTypeName("sql");
