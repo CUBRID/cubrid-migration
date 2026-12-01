@@ -653,6 +653,7 @@ public class Messages extends NLS {
     public static String msgFile;
     public static String msgGrantSchema;
     public static String msgImplicitEstimate;
+    public static String msgImplicitEstimateDisablesSplit;
     public static String msgInformation;
     public static String msgInputJDBCURL;
     public static String msgInvalidJdbcJar;

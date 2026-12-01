@@ -64,8 +64,8 @@ import java.util.Collections;
 /**
  * Covers which tables {@link MigrationTasksScheduler#createRecords()} lets {@code
  * TableSplitPlanner} split, and what happens when planning fails. A table that is turned down
- * before planning - it carries a condition of its own, or its metadata has no split column - must
- * never reach the planner's first DB step: opening a source connection.
+ * before planning - it carries a condition of its own, its row count is unknown, or its metadata
+ * has no split column - must never reach the planner's first DB step: opening a source connection.
  */
 @DisplayName("MigrationTasksScheduler")
 class MigrationTasksSchedulerTest {
@@ -111,6 +111,23 @@ class MigrationTasksSchedulerTest {
     void createRecords_noSplitColumnInMetadata_exportsOneUnsplitTaskWithoutConnecting() {
         Fixture fixture = new Fixture(null);
         fixture.source.setPk(null);
+
+        fixture.scheduler.createRecords();
+
+        verify(fixture.taskFactory).createExportTableRecordsTask(fixture.table);
+        verify(fixture.connManager, never()).getSourceConnection();
+    }
+
+    @Test
+    @DisplayName(
+            "implicit estimate on -> parallel export is off, even with a minimum row count of 0")
+    void createRecords_implicitEstimate_exportsOneUnsplitTaskWithoutPlanning() {
+        Fixture fixture = new Fixture(null);
+        when(fixture.config.isImplicitEstimate()).thenReturn(true);
+        // With a minimum of 0, the uncounted 0 rows would still pass the threshold: only the
+        // explicit rule keeps the table from being planned.
+        when(fixture.config.getParallelExportMinRowCount()).thenReturn(0L);
+        fixture.source.setTableRowCount(0);
 
         fixture.scheduler.createRecords();
 

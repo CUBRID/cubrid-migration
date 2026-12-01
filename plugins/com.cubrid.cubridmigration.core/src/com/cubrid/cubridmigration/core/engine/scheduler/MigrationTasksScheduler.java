@@ -466,6 +466,13 @@ public class MigrationTasksScheduler {
             return;
         }
         if (config.sourceIsOnline()) {
+            if (config.isParallelExportEnabled() && config.isImplicitEstimate()) {
+                // Said once here; scheduleTableExport() then exports every table unsplit.
+                LOG.info(
+                        "[INFO-SPLIT] Parallel export is turned off because implicit estimate is"
+                                + " on: splitting needs counted row counts, which implicit"
+                                + " estimate skips.");
+            }
             // schedule exporting tasks
             for (SourceTableConfig table : entryTables) {
                 if (!table.isMigrateData()) {
@@ -499,7 +506,8 @@ public class MigrationTasksScheduler {
      *
      * <p>Driven entirely by the three global {@code MigrationConfiguration} knobs - there is no
      * per-table setting - so every table is judged the same way: {@link
-     * MigrationConfiguration#isParallelExportEnabled()} must be on, the table must have no
+     * MigrationConfiguration#isParallelExportEnabled()} must be on and {@link
+     * MigrationConfiguration#isImplicitEstimate()} off (see below), the table must have no
      * condition of its own (see the comment below), and the table's own row count (already-fetched
      * metadata, no extra query) must meet {@link
      * MigrationConfiguration#getParallelExportMinRowCount()} - this is checked *before* touching a
@@ -511,7 +519,11 @@ public class MigrationTasksScheduler {
      *     tables never reach this method - see {@link #createRecords()})
      */
     private void scheduleTableExport(MigrationConfiguration config, SourceEntryTableConfig table) {
-        if (!config.isParallelExportEnabled()) {
+        // Implicit estimate skips counting rows (every count stays 0), and the split threshold
+        // below is a counted row count, so parallel export is turned off with it - explicitly, so
+        // that a minimum row count of 0 does not split every table either. The settings dialog
+        // greys the option out the same way; this also covers scripts and the console.
+        if (!config.isParallelExportEnabled() || config.isImplicitEstimate()) {
             executeTask2(taskFactory.createExportTableRecordsTask(table));
             return;
         }

@@ -87,6 +87,9 @@ public class PerformanceSettingsDialog extends Dialog {
     /** What the min-row-count Spinner showed when the dialog opened. */
     private int initialMinRowCountSelection;
 
+    /** The parallel export choice to bring back when implicit estimate is cleared again. */
+    private boolean parallelExportSelectedBeforeImplicit;
+
     private Button btnRecordSerializationEnabled;
 
     public PerformanceSettingsDialog(Shell parentShell, MigrationConfiguration config) {
@@ -185,7 +188,12 @@ public class PerformanceSettingsDialog extends Dialog {
                         if (btnImplicitEstimate.getSelection()) {
                             UICommonTool.openInformationBox(
                                     getShell(), Messages.msgWarning, Messages.msgImplicitEstimate);
+                            if (btnParallelExportEnabled != null
+                                    && btnParallelExportEnabled.getSelection()) {
+                                warnImplicitEstimateDisablesSplit();
+                            }
                         }
+                        applyImplicitEstimateToParallelExport();
                     }
 
                     public void widgetDefaultSelected(SelectionEvent ex) {}
@@ -241,16 +249,13 @@ public class PerformanceSettingsDialog extends Dialog {
                 warnMinRowCountOverLimit(config.getParallelExportMinRowCount());
             }
 
-            txtParallelExportDefaultDegree.setEnabled(btnParallelExportEnabled.getSelection());
-            txtParallelExportMinRowCount.setEnabled(btnParallelExportEnabled.getSelection());
+            applyImplicitEstimateToParallelExport();
 
             btnParallelExportEnabled.addSelectionListener(
                     new SelectionListener() {
                         public void widgetSelected(SelectionEvent ex) {
-                            boolean enabled = btnParallelExportEnabled.getSelection();
-                            txtParallelExportDefaultDegree.setEnabled(enabled);
-                            txtParallelExportMinRowCount.setEnabled(enabled);
-                            if (enabled) {
+                            updateParallelExportFields();
+                            if (btnParallelExportEnabled.getSelection()) {
                                 UICommonTool.openInformationBox(
                                         getShell(),
                                         Messages.msgWarning,
@@ -290,6 +295,47 @@ public class PerformanceSettingsDialog extends Dialog {
     /** Clamps a long threshold into what an int Spinner can hold (0 to Integer.MAX_VALUE). */
     private static int toSpinnerRange(long value) {
         return (int) Math.max(0L, Math.min(value, Integer.MAX_VALUE));
+    }
+
+    /**
+     * Turns the parallel export option off and greys it out while implicit estimate is checked:
+     * splitting decides on counted row counts, which implicit estimate skips, so the migration does
+     * not split then either (see {@code MigrationTasksScheduler#scheduleTableExport}). The box is
+     * unchecked, not just disabled, so it never looks selected while it cannot apply. Clearing
+     * implicit estimate in the same dialog brings the earlier choice back.
+     */
+    private void applyImplicitEstimateToParallelExport() {
+        if (btnParallelExportEnabled == null) {
+            return;
+        }
+        if (btnImplicitEstimate.getSelection()) {
+            if (btnParallelExportEnabled.getEnabled()) {
+                parallelExportSelectedBeforeImplicit = btnParallelExportEnabled.getSelection();
+            }
+            btnParallelExportEnabled.setSelection(false);
+            btnParallelExportEnabled.setEnabled(false);
+        } else if (!btnParallelExportEnabled.getEnabled()) {
+            btnParallelExportEnabled.setEnabled(true);
+            btnParallelExportEnabled.setSelection(parallelExportSelectedBeforeImplicit);
+        }
+        updateParallelExportFields();
+    }
+
+    /** The degree and minimum row count fields only apply while parallel export is selected. */
+    private void updateParallelExportFields() {
+        boolean on =
+                btnParallelExportEnabled.getEnabled() && btnParallelExportEnabled.getSelection();
+        txtParallelExportDefaultDegree.setEnabled(on);
+        txtParallelExportMinRowCount.setEnabled(on);
+    }
+
+    /**
+     * Tells the user that checking implicit estimate turns the selected parallel export off, since
+     * splitting needs the counted row counts that implicit estimate skips.
+     */
+    private void warnImplicitEstimateDisablesSplit() {
+        UICommonTool.openInformationBox(
+                getShell(), Messages.msgWarning, Messages.msgImplicitEstimateDisablesSplit);
     }
 
     /**
@@ -414,6 +460,9 @@ public class PerformanceSettingsDialog extends Dialog {
                 txtParallelExportMinRowCount.setValues(
                         1_000_000, 0, Integer.MAX_VALUE, 0, 100_000, 1_000_000);
                 txtParallelExportMinRowCount.setEnabled(false);
+                btnParallelExportEnabled.setEnabled(true);
+                parallelExportSelectedBeforeImplicit = false;
+                updateParallelExportFields();
             }
             if (btnRecordSerializationEnabled != null) {
                 btnRecordSerializationEnabled.setSelection(false);
