@@ -48,6 +48,8 @@ import com.cubrid.cubridmigration.mysql.trans.MySQL2CUBRIDMigParas;
 import org.slf4j.Logger;
 import org.xml.sax.Attributes;
 
+import java.math.BigInteger;
+
 /** A SAX handler for parsing the <params> configuration section of a migration template. */
 public class ParametersNodeHandler {
 
@@ -72,23 +74,7 @@ public class ParametersNodeHandler {
                 getBoolean(attributes.getValue(ATTR_PARALLEL_EXPORT_ENABLED), false));
         final String parallelDegree = attributes.getValue(ATTR_PARALLEL_EXPORT_DEFAULT_DEGREE);
         if (parallelDegree != null) {
-            // A hand-edited script can carry any number; the settings dialog only allows 2..64.
-            final int degree = Integer.parseInt(parallelDegree);
-            final int allowed = MigrationConfiguration.clampParallelExportDegree(degree);
-            if (allowed != degree) {
-                LOG.warn(
-                        ATTR_PARALLEL_EXPORT_DEFAULT_DEGREE
-                                + "="
-                                + degree
-                                + " is outside "
-                                + MigrationConfiguration.MIN_PARALLEL_EXPORT_DEGREE
-                                + ".."
-                                + MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE
-                                + "; using "
-                                + allowed
-                                + ".");
-            }
-            config.setParallelExportDefaultDegree(allowed);
+            config.setParallelExportDefaultDegree(readParallelExportDegree(parallelDegree));
         }
         final String parallelMinRowCount = attributes.getValue(ATTR_PARALLEL_EXPORT_MIN_ROW_COUNT);
         if (parallelMinRowCount != null) {
@@ -102,6 +88,53 @@ public class ParametersNodeHandler {
         setOtherParamIfPresent(config, attributes, MySQL2CUBRIDMigParas.UNPARSED_DATE);
         setOtherParamIfPresent(config, attributes, MySQL2CUBRIDMigParas.UNPARSED_TIMESTAMP);
         setOtherParamIfPresent(config, attributes, MySQL2CUBRIDMigParas.REPLAXE_CHAR0);
+    }
+
+    /**
+     * Reads the parallel export degree of a script, which can be edited by hand: a whole number
+     * outside {@link MigrationConfiguration#MIN_PARALLEL_EXPORT_DEGREE}..{@link
+     * MigrationConfiguration#MAX_PARALLEL_EXPORT_DEGREE} is moved to the nearest end of the range,
+     * and anything that is not a whole number falls back to {@link
+     * MigrationConfiguration#DEFAULT_PARALLEL_EXPORT_DEGREE}. Both are logged, since the settings
+     * dialog would have saved neither.
+     *
+     * @param value the attribute value as written in the script
+     * @return the degree to use
+     */
+    private static int readParallelExportDegree(String value) {
+        final String text = value.trim();
+        if (!text.matches("[+-]?\\d+")) {
+            LOG.warn(
+                    ATTR_PARALLEL_EXPORT_DEFAULT_DEGREE
+                            + "=\""
+                            + value
+                            + "\" is not a whole number; using the default "
+                            + MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_DEGREE
+                            + ".");
+            return MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_DEGREE;
+        }
+        // Compared as a BigInteger, so a number too long for an int is still above the range
+        // rather than "not a number".
+        final BigInteger number = new BigInteger(text);
+        final BigInteger min =
+                BigInteger.valueOf(MigrationConfiguration.MIN_PARALLEL_EXPORT_DEGREE);
+        final BigInteger max =
+                BigInteger.valueOf(MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE);
+        final BigInteger allowed = number.max(min).min(max);
+        if (allowed.compareTo(number) != 0) {
+            LOG.warn(
+                    ATTR_PARALLEL_EXPORT_DEFAULT_DEGREE
+                            + "="
+                            + text
+                            + " is outside "
+                            + min
+                            + ".."
+                            + max
+                            + "; using "
+                            + allowed
+                            + ".");
+        }
+        return allowed.intValue();
     }
 
     private void setOtherParamIfPresent(

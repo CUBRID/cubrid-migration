@@ -464,7 +464,7 @@ public class PerformanceSettingsDialog extends Dialog {
             if (btnParallelExportEnabled != null) {
                 btnParallelExportEnabled.setSelection(false);
                 txtParallelExportDefaultDegree.setValues(
-                        4,
+                        MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_DEGREE,
                         MigrationConfiguration.MIN_PARALLEL_EXPORT_DEGREE,
                         MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE,
                         0,

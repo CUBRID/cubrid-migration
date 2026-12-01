@@ -284,7 +284,10 @@ public class MigrationConfiguration {
 
     // Degree of parallelism used for every table that qualifies (see
     // parallelExportMinRowCount) when parallelExportEnabled is true.
-    private int parallelExportDefaultDegree = 4;
+    private int parallelExportDefaultDegree = DEFAULT_PARALLEL_EXPORT_DEGREE;
+
+    /** Number of ranges a split table is exported in unless the user picks another. */
+    public static final int DEFAULT_PARALLEL_EXPORT_DEGREE = 4;
 
     /** Smallest number of ranges a split table is exported in. */
     public static final int MIN_PARALLEL_EXPORT_DEGREE = 2;
