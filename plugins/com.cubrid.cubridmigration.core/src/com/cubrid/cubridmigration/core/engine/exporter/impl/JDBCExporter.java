@@ -65,6 +65,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * JDBCMigrationExporter Description
@@ -120,6 +122,12 @@ public class JDBCExporter extends MigrationExporter {
     // constructing a second one. Data2StrTranslator's own caches are already safe for concurrent
     // use by multiple export range threads (see its dataTypeIdCache).
     protected Data2StrTranslator unloadFileUtil;
+
+    /**
+     * Tables whose first record serialization fallback is already logged. Shared by every export
+     * thread (split ranges included), hence a concurrent set; it only ever holds table names.
+     */
+    private final Set<String> serializationFallbackLogged = ConcurrentHashMap.newKeySet();
 
     /**
      * Export all records of all tables
@@ -326,9 +334,9 @@ public class JDBCExporter extends MigrationExporter {
      * OfflineImporter.UnloadFileWriter#writeData}). Only called when {@link
      * #isRecordSerializationEligible} already confirmed this table qualifies.
      *
-     * <p>Failures here fall back silently (the record is left without a serialized string, so the
-     * importer just does the conversion itself as usual) rather than propagating - this is an
-     * opt-in performance path, not a correctness-critical one, and an uncaught exception here would
+     * <p>Failures here fall back (the record is left without a serialized string, so the importer
+     * just does the conversion itself as usual) rather than propagating - this is an opt-in
+     * performance path, not a correctness-critical one, and an uncaught exception here would
      * otherwise be treated as a fatal, whole-migration-aborting error (see {@code
      * ExportTask#run}/{@code MigrationErrorEvent#isFatalError}).
      *
@@ -368,8 +376,38 @@ public class JDBCExporter extends MigrationExporter {
             }
             record.setSerializedString(unloadFileUtil.getRecordString(columnValues, columnStrings));
         } catch (RuntimeException ex) {
-            LOG.warn("[RECORD SERIALIZATION] Falling back to normal import-side conversion.", ex);
+            // Left unserialized: the import side converts this record the normal way instead.
+            noteSerializationFallback(tableLabelOf(expCols), ex);
         }
+    }
+
+    /**
+     * Logs a record serialization fallback, but only the first one of each table: {@link
+     * #serializeRecord} runs once per record, so a value the serializer cannot handle would
+     * otherwise log the same failure for every row. Later fallbacks are only counted, in the DEBUG
+     * summary {@link #handleSQL} writes per query.
+     *
+     * @param tableLabel {@code owner.name} of the table the record belongs to
+     * @param ex why the record could not be serialized
+     * @return true if this call logged, false if the table's first fallback was already logged
+     */
+    protected boolean noteSerializationFallback(String tableLabel, RuntimeException ex) {
+        if (!serializationFallbackLogged.add(tableLabel)) {
+            return false;
+        }
+        LOG.debug(
+                "[DEBUG-RECORDSERIALIZE] "
+                        + tableLabel
+                        + ": a record fell back to import-side conversion. Only the first fallback"
+                        + " of a table is logged; the rest are counted in the per-query summary.",
+                ex);
+        return true;
+    }
+
+    /** {@code owner.name} of the table the export columns belong to, for log lines only. */
+    private static String tableLabelOf(List<SourceColumnConfig> expCols) {
+        SourceTableConfig table = expCols.isEmpty() ? null : expCols.get(0).getParent();
+        return table == null ? "(unknown table)" : table.getOwner() + "." + table.getName();
     }
 
     /**
@@ -640,6 +678,7 @@ public class JDBCExporter extends MigrationExporter {
         Column[] targetCols = resolveSerializationTargetColumns(stc, tableLabel, expColConfs);
         boolean serialize = targetCols != null;
         long serializedCount = 0;
+        long fallbackCount = 0;
         try {
             long totalExported = 0;
             // Execute SQL with retry
@@ -660,6 +699,8 @@ public class JDBCExporter extends MigrationExporter {
                     serializeRecord(record, expColConfs, targetCols);
                     if (record.getSerializedString() != null) {
                         serializedCount++;
+                    } else {
+                        fallbackCount++;
                     }
                 }
                 records.add(record);
@@ -673,7 +714,9 @@ public class JDBCExporter extends MigrationExporter {
                                 + tableLabel
                                 + ": "
                                 + serializedCount
-                                + " record(s) pre-serialized during export this call.");
+                                + " record(s) pre-serialized, "
+                                + fallbackCount
+                                + " fell back to import-side conversion during export this call.");
             }
             Closer.close(joc.getRs());
             Closer.close(joc.getStmt());
