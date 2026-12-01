@@ -497,9 +497,8 @@ public class MigrationTasksScheduler {
      * whenever parallel export isn't usable for this table) or, when parallel export qualifies, as
      * N parallel range tasks.
      *
-     * <p>Driven entirely by the three global {@code MigrationConfiguration} knobs for now - {@code
-     * SourceEntryTableConfig#getParallelDegree()} (a per-table override) is intentionally not
-     * consulted yet, so every table is judged the same way: {@link
+     * <p>Driven entirely by the three global {@code MigrationConfiguration} knobs - there is no
+     * per-table setting - so every table is judged the same way: {@link
      * MigrationConfiguration#isParallelExportEnabled()} must be on, the table must have no
      * condition of its own (see the comment below), and the table's own row count (already-fetched
      * metadata, no extra query) must meet {@link

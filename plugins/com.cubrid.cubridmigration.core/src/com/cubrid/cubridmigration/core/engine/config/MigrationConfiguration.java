@@ -278,9 +278,8 @@ public class MigrationConfiguration {
     // parallel export range split as too skewed to be worth it. See TableSplitPlanner#validateSkew.
     private double parallelExportSkewRatioThreshold = 3.0;
 
-    // Global switch for parallel range export. Per-table SourceEntryTableConfig#parallelDegree
-    // is intentionally ignored while these three global knobs are the only control surface -
-    // see MigrationTasksScheduler#scheduleTableExport.
+    // Global switch for parallel range export. These three global knobs are the only control
+    // surface; there is no per-table setting - see MigrationTasksScheduler#scheduleTableExport.
     private boolean parallelExportEnabled = false;
 
     // Degree of parallelism used for every table that qualifies (see
