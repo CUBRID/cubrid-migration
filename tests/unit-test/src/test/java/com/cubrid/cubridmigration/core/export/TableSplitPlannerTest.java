@@ -53,6 +53,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
@@ -112,6 +113,41 @@ class TableSplitPlannerTest {
         assertThat(planner.determineSplitColumn(table, DatabaseType.MYSQL)).isEqualTo(seq);
     }
 
+    @ParameterizedTest(name = "[{index}] {0} PK, no index -> no split column")
+    @DisplayName("a date/time column is never a split candidate")
+    @ValueSource(strings = {"DATE", "DATETIME", "TIMESTAMP", "TIME"})
+    void determineSplitColumn_dateTimePkNoIndex_returnsNull(String dataType) {
+        Table table = createTable("events");
+        addColumn(table, "created_at", dataType);
+        setSinglePk(table, "created_at");
+
+        assertThat(planner.determineSplitColumn(table, DatabaseType.MYSQL)).isNull();
+    }
+
+    @Test
+    @DisplayName("a date PK falls back to a numeric index instead of hiding it")
+    void determineSplitColumn_datePkWithNumericIndex_returnsIndexColumn() {
+        Table table = createTable("events");
+        addColumn(table, "created_at", "DATE");
+        Column seq = addNotNullColumn(table, "seq", "BIGINT");
+        setSinglePk(table, "created_at");
+        addIndex(table, "ix_seq", true, "seq");
+
+        assertThat(planner.determineSplitColumn(table, DatabaseType.MYSQL)).isEqualTo(seq);
+    }
+
+    @Test
+    @DisplayName("a unique date index does not win over a non-unique numeric one")
+    void determineSplitColumn_uniqueDateIndexAndNonUniqueNumericIndex_returnsNumericColumn() {
+        Table table = createTable("events");
+        addNotNullColumn(table, "created_at", "DATE");
+        Column seq = addNotNullColumn(table, "seq", "BIGINT");
+        addIndex(table, "ux_created_at", true, "created_at");
+        addIndex(table, "ix_seq", false, "seq");
+
+        assertThat(planner.determineSplitColumn(table, DatabaseType.MYSQL)).isEqualTo(seq);
+    }
+
     @Test
     @DisplayName("composite PK: a usable index is preferred over the composite key itself")
     void determineSplitColumn_compositePkWithIndex_prefersIndexOverCompositePk() {
@@ -160,10 +196,10 @@ class TableSplitPlannerTest {
     @DisplayName("no PK at all: falls back to a non-unique index if no unique one exists")
     void determineSplitColumn_noPkNonUniqueIndexOnly_returnsNonUniqueIndexColumn() {
         Table table = createTable("logs");
-        Column createdAt = addNotNullColumn(table, "created_at", "DATE");
-        addIndex(table, "ix_created_at", false, "created_at");
+        Column refId = addNotNullColumn(table, "ref_id", "BIGINT");
+        addIndex(table, "ix_ref_id", false, "ref_id");
 
-        assertThat(planner.determineSplitColumn(table, DatabaseType.MYSQL)).isEqualTo(createdAt);
+        assertThat(planner.determineSplitColumn(table, DatabaseType.MYSQL)).isEqualTo(refId);
     }
 
     @Test
@@ -179,9 +215,9 @@ class TableSplitPlannerTest {
     @DisplayName("a unique index is preferred over a non-unique one")
     void determineSplitColumn_prefersUniqueIndexOverNonUnique() {
         Table table = createTable("logs");
-        addNotNullColumn(table, "created_at", "DATE");
+        addNotNullColumn(table, "ref_id", "BIGINT");
         Column seq = addNotNullColumn(table, "seq", "BIGINT");
-        addIndex(table, "ix_created_at", false, "created_at");
+        addIndex(table, "ix_ref_id", false, "ref_id");
         addIndex(table, "ix_seq", true, "seq");
 
         assertThat(planner.determineSplitColumn(table, DatabaseType.MYSQL)).isEqualTo(seq);
@@ -193,11 +229,11 @@ class TableSplitPlannerTest {
         Table table = createTable("logs");
         addColumn(table, "tenant_id", "INT");
         addColumn(table, "seq", "BIGINT");
-        Column createdAt = addNotNullColumn(table, "created_at", "DATE");
+        Column refId = addNotNullColumn(table, "ref_id", "BIGINT");
         addIndex(table, "ux_tenant_seq", true, "tenant_id", "seq");
-        addIndex(table, "ix_created_at", false, "created_at");
+        addIndex(table, "ix_ref_id", false, "ref_id");
 
-        assertThat(planner.determineSplitColumn(table, DatabaseType.MYSQL)).isEqualTo(createdAt);
+        assertThat(planner.determineSplitColumn(table, DatabaseType.MYSQL)).isEqualTo(refId);
     }
 
     @Test
@@ -215,8 +251,8 @@ class TableSplitPlannerTest {
     @DisplayName("a nullable non-unique index column is skipped as well")
     void determineSplitColumn_nullableNonUniqueIndexColumn_returnsNull() {
         Table table = createTable("logs");
-        addColumn(table, "created_at", "DATE"); // nullable by default
-        addIndex(table, "ix_created_at", false, "created_at");
+        addColumn(table, "ref_id", "BIGINT"); // nullable by default
+        addIndex(table, "ix_ref_id", false, "ref_id");
 
         assertThat(planner.determineSplitColumn(table, DatabaseType.MYSQL)).isNull();
     }
@@ -516,10 +552,10 @@ class TableSplitPlannerTest {
     }
 
     @Test
-    @DisplayName("non-numeric MIN/MAX (e.g. DATE) is not split, and comes back as one range")
+    @DisplayName("a non-number MIN/MAX from the driver is not split and comes back as one range")
     void calculateRanges_nonNumericMinMax_returnsSingleUnsplitRange() throws Exception {
         Table table = createTable("logs");
-        Column createdAt = addColumn(table, "created_at", "DATE");
+        Column id = addColumn(table, "id", "BIGINT");
 
         Connection conn = mock(Connection.class);
         Statement stmt = mock(Statement.class);
@@ -527,10 +563,11 @@ class TableSplitPlannerTest {
         when(conn.createStatement()).thenReturn(stmt);
         when(stmt.executeQuery(anyString())).thenReturn(rs);
         when(rs.next()).thenReturn(true);
-        when(rs.getObject(1)).thenReturn("2020-01-01");
-        when(rs.getObject(2)).thenReturn("2026-01-01");
+        // Only numeric columns are picked, but nothing stops a driver from returning them as text.
+        when(rs.getObject(1)).thenReturn("1");
+        when(rs.getObject(2)).thenReturn("1000");
 
-        List<SplitRange> ranges = planner.calculateRanges(conn, table, createdAt, 4);
+        List<SplitRange> ranges = planner.calculateRanges(conn, table, id, 4);
 
         assertThat(ranges).hasSize(1);
         assertThat(ranges.get(0).getLowerBound()).isNull();

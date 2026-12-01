@@ -49,12 +49,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -80,28 +76,6 @@ import java.util.function.Function;
  * </ol>
  */
 public class TableSplitPlanner {
-
-    /**
-     * Column type names (already stripped of precision/scale, lowercased) accepted as range-split
-     * keys alongside whatever {@link DBDataTypeHelper#isGeneralizedNumeric} accepts. There is no
-     * shared date/time classifier in {@link DBDataTypeHelper} the way there is for numerics, so
-     * this is an explicit allow-list rather than a substring match - see the false positives a
-     * naive {@code contains("INT")}/{@code contains("DATE")} check produces (Oracle's "INTERVAL
-     * YEAR TO MONTH" contains "INT"; MySQL's spatial "POINT" type also contains "INT").
-     */
-    private static final Set<String> DATE_TIME_TYPES =
-            new HashSet<String>(
-                    Arrays.asList(
-                            "date",
-                            "time",
-                            "datetime",
-                            "datetime2",
-                            "smalldatetime",
-                            "timestamp",
-                            "timestamptz",
-                            "datetimetz",
-                            "timestampltz",
-                            "datetimeltz"));
 
     private final DBExportHelper exportHelper;
 
@@ -227,16 +201,19 @@ public class TableSplitPlanner {
     }
 
     /**
-     * Checks "does this column's type make sense as a range-split key": sequential/auto-increment
-     * integers and date/time columns are accepted; low-cardinality or unordered types (VARCHAR,
-     * CHAR, BOOLEAN, ENUM, spatial types, ...) are rejected.
+     * Checks "does this column's type make sense as a range-split key": only numeric columns are
+     * accepted; everything else (VARCHAR, CHAR, BOOLEAN, ENUM, spatial types, date/time, ...) is
+     * rejected, so the next candidate in priority order gets its turn.
      *
-     * <p>Delegates the numeric check to {@link DBDataTypeHelper#isGeneralizedNumeric}, which does
-     * an exact match against a per-dialect type list rather than a substring search - this matters
-     * because a naive {@code contains("INT")} check misclassifies e.g. Oracle's "INTERVAL YEAR TO
-     * MONTH" (contains "INT") and MySQL's spatial "POINT"/"MULTIPOINT" types (contain "INT") as
-     * numeric. The date/time check below uses the same exact-match discipline via {@link
-     * #DATE_TIME_TYPES}, since {@link DBDataTypeHelper} has no shared date/time classifier.
+     * <p>Delegates to {@link DBDataTypeHelper#isGeneralizedNumeric}, which does an exact match
+     * against a per-dialect type list rather than a substring search - this matters because a naive
+     * {@code contains("INT")} check misclassifies e.g. Oracle's "INTERVAL YEAR TO MONTH" (contains
+     * "INT") and MySQL's spatial "POINT"/"MULTIPOINT" types (contain "INT") as numeric.
+     *
+     * <p>Date/time columns are not candidates: {@link #calculateRanges} can only split numeric
+     * MIN/MAX values, and a date range would need dialect-specific boundary literals, which are not
+     * implemented. Accepting them only made the plan pick a column it then could not split, hiding
+     * a numeric candidate of the same table.
      *
      * @param column candidate column, may be {@code null}
      * @param dtHelper the source dialect's data type helper
@@ -246,12 +223,7 @@ public class TableSplitPlanner {
         if (column == null || StringUtils.isBlank(column.getDataType())) {
             return false;
         }
-        String rawType = column.getDataType();
-        if (dtHelper.isGeneralizedNumeric(rawType)) {
-            return true;
-        }
-        String mainType = dtHelper.getMainDataType(rawType).toLowerCase(Locale.US);
-        return DATE_TIME_TYPES.contains(mainType);
+        return dtHelper.isGeneralizedNumeric(column.getDataType());
     }
 
     /**
@@ -259,8 +231,8 @@ public class TableSplitPlanner {
      * every value of the split column (see {@link SplitRange} for the half-open convention).
      * MIN/MAX only - no COUNT(*) - so this stays cheap regardless of table size.
      *
-     * <p>Only numeric split columns are actually split here; DATE/TIMESTAMP columns need
-     * dialect-specific arithmetic and currently fall back to a single unsplit range (see {@link
+     * <p>Only numeric MIN/MAX values are split; {@link #determineSplitColumn} only picks numeric
+     * columns, and anything else falls back to a single unsplit range (see {@link
      * #splitIntoRanges}).
      *
      * @param conn a short-lived connection to the source database, owned by the caller
@@ -312,8 +284,8 @@ public class TableSplitPlanner {
      */
     private List<SplitRange> splitIntoRanges(Object min, Object max, int degree) {
         if (!(min instanceof Number) || !(max instanceof Number)) {
-            // TODO: DATE/TIMESTAMP range splitting isn't implemented - treat as unsplittable
-            // for now rather than risk an incorrect boundary.
+            // Only numeric columns are picked, but a driver may still hand back MIN/MAX as some
+            // other type. Splitting is not attempted then rather than risk an incorrect boundary.
             return Collections.singletonList(SplitRange.unbounded());
         }
 
