@@ -93,11 +93,12 @@ public class MultiQueueExecutor implements IRunnableExecutor {
     /**
      * Retrieves the executor that owns this task's work.
      *
-     * <p>A {@link ITableKeyedTask} (e.g. a record-import task) is keyed by its table, so every
-     * export range/thread feeding the same table shares one {@code importThreadCount}-sized queue
-     * instead of each claiming its own - otherwise a split table's import parallelism silently
-     * scales with its split degree instead of staying at the configured value. Anything else falls
-     * back to the original per-calling-thread key.
+     * <p>A {@link ITableKeyedTask} that returns a key (a range of a split table) is keyed by its
+     * table, so every export range feeding the same table shares one {@code
+     * importThreadCount}-sized queue instead of each claiming its own - otherwise a split table's
+     * import parallelism silently scales with its split degree instead of staying at the configured
+     * value. Anything else, every table that is not split included, falls back to the original
+     * per-calling-thread key.
      *
      * @param tk the task about to be submitted
      * @return IRunnableExecutor

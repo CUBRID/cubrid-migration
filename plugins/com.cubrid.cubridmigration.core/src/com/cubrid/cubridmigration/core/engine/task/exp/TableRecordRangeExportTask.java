@@ -98,8 +98,11 @@ public class TableRecordRangeExportTask extends TableRecordExportTask {
                                     String sourceTableName, List<Record> records) {
                                 eventHandler.handleEvent(
                                         new ExportRecordsEvent(sourceTable, records.size()));
+                                // Table-keyed: every range of this table shares one import
+                                // queue, released below once the last range is done.
                                 ImportTask task =
-                                        taskFactory.createImportRecordsTask(sourceTable, records);
+                                        taskFactory.createImportRecordsTask(
+                                                sourceTable, records, /* tableKeyed */ true);
 
                                 importTaskExecutor = mrManager.getImportRecordExecutor();
                                 importTaskExecutor.execute((Runnable) task);

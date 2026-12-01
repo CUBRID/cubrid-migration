@@ -62,9 +62,10 @@ public class ImportDataTaskDecorator extends ImportTask implements ITableKeyedTa
     }
 
     /**
-     * Delegates to the wrapped task so that, when it is a {@link RecordImportTask} (or any other
-     * table-keyed task), every export range/thread feeding the same table shares one import queue
-     * instead of each claiming its own - see {@link ITableKeyedTask}.
+     * Delegates to the wrapped task so that, when it is a table-keyed {@link RecordImportTask} (a
+     * range of a split table), every export range feeding the same table shares one import queue
+     * instead of each claiming its own - see {@link ITableKeyedTask}. Any other task, or a task of
+     * a table that is not split, returns {@code null} and keeps the per-thread queue.
      */
     @Override
     public String getTableKey() {

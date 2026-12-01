@@ -42,16 +42,23 @@ package com.cubrid.cubridmigration.core.engine.task;
  * one split table ends up with {@code N * importThreadCount} import threads instead of the
  * configured {@code importThreadCount}.
  *
+ * <p>Only the ranges of a split table are keyed this way. Every other table keeps the per-thread
+ * queue, which is bounded by the number of export threads: keying every table instead would give
+ * each table its own queue, and with many small tables and a slow import those queues pile up with
+ * no bound on threads, target connections or queued batches. Whoever creates table-keyed tasks must
+ * release the table's queue ({@code IRunnableExecutor#releaseKey}) once the table's last task is
+ * submitted; an unreleased queue stays, idle, until the migration ends.
+ *
  * @author Kevin Cao
  */
 public interface ITableKeyedTask {
 
     /**
      * Retrieves a stable per-table key (e.g. {@code owner + "." + name}) shared by every task that
-     * imports records for the same table, regardless of which export range/thread produced them.
+     * imports records for the same split table, regardless of which export range produced them.
      *
-     * @return the table key, or {@code null} if this task isn't tied to one table (falls back to
-     *     the executor's default per-calling-thread keying)
+     * @return the table key, or {@code null} for a task that should keep the executor's default
+     *     per-calling-thread queue (any table that is not split)
      */
     String getTableKey();
 

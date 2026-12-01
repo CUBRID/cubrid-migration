@@ -495,7 +495,22 @@ public class MigrationTaskFactory {
      */
     public ImportTask createImportRecordsTask(
             SourceTableConfig tt, List<Record> recordsTobeImport) {
-        ImportTask task = new RecordImportTask(tt, recordsTobeImport);
+        return createImportRecordsTask(tt, recordsTobeImport, false);
+    }
+
+    /**
+     * createImportRecordsTask
+     *
+     * @param tt SourceTableConfig
+     * @param recordsTobeImport recordsTobeImport
+     * @param tableKeyed true only for a range of a split table, so the table's ranges share one
+     *     import queue; the caller then has to release that queue (see {@code
+     *     IRunnableExecutor#releaseKey}) when the table's last range is done
+     * @return ImportTask
+     */
+    public ImportTask createImportRecordsTask(
+            SourceTableConfig tt, List<Record> recordsTobeImport, boolean tableKeyed) {
+        ImportTask task = new RecordImportTask(tt, recordsTobeImport, tableKeyed);
         initImportTask(task);
         return new ImportDataTaskDecorator(context, task);
     }
