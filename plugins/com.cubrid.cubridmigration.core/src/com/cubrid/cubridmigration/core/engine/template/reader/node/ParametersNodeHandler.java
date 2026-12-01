@@ -41,13 +41,17 @@ import static com.cubrid.cubridmigration.core.engine.template.TemplateTags.ATTR_
 import static com.cubrid.cubridmigration.core.engine.template.TemplateTags.ATTR_RECORD_SERIALIZATION_ENABLED;
 import static com.cubrid.cubridmigration.core.engine.template.TemplateTags.ATTR_UPDATE_STATISTICS;
 
+import com.cubrid.common.log.LogUtil;
 import com.cubrid.cubridmigration.core.engine.config.MigrationConfiguration;
 import com.cubrid.cubridmigration.mysql.trans.MySQL2CUBRIDMigParas;
 
+import org.slf4j.Logger;
 import org.xml.sax.Attributes;
 
 /** A SAX handler for parsing the <params> configuration section of a migration template. */
 public class ParametersNodeHandler {
+
+    private static final Logger LOG = LogUtil.getLogger(ParametersNodeHandler.class);
 
     public void parse(MigrationConfiguration config, Attributes attributes) {
         config.setExportThreadCount(Integer.parseInt(attributes.getValue(ATTR_EXPORT_THREAD)));
@@ -68,7 +72,23 @@ public class ParametersNodeHandler {
                 getBoolean(attributes.getValue(ATTR_PARALLEL_EXPORT_ENABLED), false));
         final String parallelDegree = attributes.getValue(ATTR_PARALLEL_EXPORT_DEFAULT_DEGREE);
         if (parallelDegree != null) {
-            config.setParallelExportDefaultDegree(Integer.parseInt(parallelDegree));
+            // A hand-edited script can carry any number; the settings dialog only allows 2..64.
+            final int degree = Integer.parseInt(parallelDegree);
+            final int allowed = MigrationConfiguration.clampParallelExportDegree(degree);
+            if (allowed != degree) {
+                LOG.warn(
+                        ATTR_PARALLEL_EXPORT_DEFAULT_DEGREE
+                                + "="
+                                + degree
+                                + " is outside "
+                                + MigrationConfiguration.MIN_PARALLEL_EXPORT_DEGREE
+                                + ".."
+                                + MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE
+                                + "; using "
+                                + allowed
+                                + ".");
+            }
+            config.setParallelExportDefaultDegree(allowed);
         }
         final String parallelMinRowCount = attributes.getValue(ATTR_PARALLEL_EXPORT_MIN_ROW_COUNT);
         if (parallelMinRowCount != null) {

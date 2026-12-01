@@ -473,6 +473,8 @@ public class Messages extends NLS {
     public static String lblOverview;
     public static String lblParallelExportEnabled;
     public static String lblParallelExportDefaultDegree;
+    public static String ttParallelExportDefaultDegree;
+    public static String msgParallelExportDegreeOutOfRange;
     public static String lblParallelExportMinRowCount;
     public static String ttParallelExportMinRowCount;
     public static String msgParallelExportMinRowCountOverLimit;

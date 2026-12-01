@@ -216,12 +216,20 @@ public class PerformanceSettingsDialog extends Dialog {
             lblParallelExportDegree.setLayoutData(
                     new GridData(SWT.RIGHT, SWT.CENTER, false, false));
             lblParallelExportDegree.setText(Messages.lblParallelExportDefaultDegree);
+            String degreeTip = degreeRangeText(Messages.ttParallelExportDefaultDegree);
+            lblParallelExportDegree.setToolTipText(degreeTip);
 
             txtParallelExportDefaultDegree = new Spinner(container, SWT.BORDER);
+            txtParallelExportDefaultDegree.setToolTipText(degreeTip);
             txtParallelExportDefaultDegree.setLayoutData(
                     new GridData(SWT.FILL, SWT.CENTER, true, false));
             txtParallelExportDefaultDegree.setValues(
-                    config.getParallelExportDefaultDegree(), 2, 64, 0, 1, 4);
+                    config.getParallelExportDefaultDegree(),
+                    MigrationConfiguration.MIN_PARALLEL_EXPORT_DEGREE,
+                    MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE,
+                    0,
+                    1,
+                    4);
 
             Label lblParallelExportMinRowCount = new Label(container, SWT.NONE);
             lblParallelExportMinRowCount.setLayoutData(
@@ -455,7 +463,13 @@ public class PerformanceSettingsDialog extends Dialog {
             btnImplicitEstimate.setSelection(false);
             if (btnParallelExportEnabled != null) {
                 btnParallelExportEnabled.setSelection(false);
-                txtParallelExportDefaultDegree.setValues(4, 2, 64, 0, 1, 4);
+                txtParallelExportDefaultDegree.setValues(
+                        4,
+                        MigrationConfiguration.MIN_PARALLEL_EXPORT_DEGREE,
+                        MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE,
+                        0,
+                        1,
+                        4);
                 txtParallelExportDefaultDegree.setEnabled(false);
                 txtParallelExportMinRowCount.setValues(
                         1_000_000, 0, Integer.MAX_VALUE, 0, 100_000, 1_000_000);
@@ -471,8 +485,40 @@ public class PerformanceSettingsDialog extends Dialog {
         super.buttonPressed(buttonId);
     }
 
+    /**
+     * Whether the degree typed into the spinner is within the allowed range. The spinner itself
+     * keeps a typed number above its maximum in the text and silently reports its last valid value
+     * instead, so the text is checked here to refuse it rather than save something else.
+     */
+    private boolean isParallelExportDegreeTextValid() {
+        if (txtParallelExportDefaultDegree == null || !txtParallelExportDefaultDegree.isEnabled()) {
+            return true;
+        }
+        try {
+            int degree = Integer.parseInt(txtParallelExportDefaultDegree.getText().trim());
+            return degree >= MigrationConfiguration.MIN_PARALLEL_EXPORT_DEGREE
+                    && degree <= MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE;
+        } catch (NumberFormatException ex) {
+            return false;
+        }
+    }
+
+    /** Fills the allowed degree range into a message with {0} and {1} placeholders. */
+    private static String degreeRangeText(String pattern) {
+        return MessageFormat.format(
+                pattern,
+                MigrationConfiguration.MIN_PARALLEL_EXPORT_DEGREE,
+                MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE);
+    }
+
     /** If OK button pressed */
     protected void okPressed() {
+        if (!isParallelExportDegreeTextValid()) {
+            UICommonTool.openErrorBox(
+                    getShell(), degreeRangeText(Messages.msgParallelExportDegreeOutOfRange));
+            txtParallelExportDefaultDegree.setFocus();
+            return;
+        }
         config.setExportThreadCount(txtThreadCount.getSelection());
         config.setImportThreadCount(txtMaxImportThreadCountPerTable.getSelection());
         config.setCommitCount(txtCommitCount.getSelection());
