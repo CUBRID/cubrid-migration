@@ -37,6 +37,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cubrid.cubridmigration.core.dbobject.Column;
+import com.cubrid.cubridmigration.core.dbobject.PK;
 import com.cubrid.cubridmigration.core.dbobject.Table;
 import com.cubrid.cubridmigration.core.dbtype.DatabaseType;
 import com.cubrid.cubridmigration.core.engine.JDBCConManager;
@@ -54,13 +56,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.Collections;
 
 /**
  * Covers which tables {@link MigrationTasksScheduler#createRecords()} lets {@code
- * TableSplitPlanner} split, and what happens when planning fails. A table that carries a condition
- * of its own must never reach the planner, which is observable as the planner's first step: opening
- * a source connection.
+ * TableSplitPlanner} split, and what happens when planning fails. A table that is turned down
+ * before planning - it carries a condition of its own, or its metadata has no split column - must
+ * never reach the planner's first DB step: opening a source connection.
  */
 @DisplayName("MigrationTasksScheduler")
 class MigrationTasksSchedulerTest {
@@ -96,9 +101,21 @@ class MigrationTasksSchedulerTest {
 
         fixture.scheduler.createRecords();
 
-        // Planning starts by opening a source connection; the table has no usable split column,
-        // so it still ends up as one task - but only after having been considered.
+        // The table has a numeric PK, so planning goes on to its first DB step: opening a source
+        // connection. The fixture's source then returns no rows, so it still ends up as one task.
         verify(fixture.connManager).getSourceConnection();
+    }
+
+    @Test
+    @DisplayName("no split column in the metadata -> one unsplit task, no planning connection")
+    void createRecords_noSplitColumnInMetadata_exportsOneUnsplitTaskWithoutConnecting() {
+        Fixture fixture = new Fixture(null);
+        fixture.source.setPk(null);
+
+        fixture.scheduler.createRecords();
+
+        verify(fixture.taskFactory).createExportTableRecordsTask(fixture.table);
+        verify(fixture.connManager, never()).getSourceConnection();
     }
 
     @Test
@@ -118,15 +135,18 @@ class MigrationTasksSchedulerTest {
     }
 
     /**
-     * A scheduler wired to one large online table, with split enabled. The configuration is a mock
-     * because a real one only exposes a source table through {@code setSrcCatalog()}, which also
-     * builds the whole target schema; the scheduler reads just these few values.
+     * A scheduler wired to one large online table with a numeric PK, with split enabled. The
+     * configuration is a mock because a real one only exposes a source table through {@code
+     * setSrcCatalog()}, which also builds the whole target schema; the scheduler reads just these
+     * few values. The planning connection answers every query with no rows.
      */
     private static final class Fixture {
         final MigrationTasksScheduler scheduler = new MigrationTasksScheduler();
         final MigrationTaskFactory taskFactory = mock(MigrationTaskFactory.class);
         final JDBCConManager connManager = mock(JDBCConManager.class);
+        final MigrationConfiguration config = mock(MigrationConfiguration.class);
         final SourceEntryTableConfig table = new SourceEntryTableConfig();
+        final Table source = new Table();
 
         Fixture(String condition) {
             table.setOwner("owner");
@@ -134,12 +154,17 @@ class MigrationTasksSchedulerTest {
             table.setMigrateData(true);
             table.setCondition(condition);
 
-            Table source = new Table();
             source.setOwner("owner");
             source.setName("orders");
             source.setTableRowCount(2_000_000);
+            Column id = new Column();
+            id.setName("id");
+            id.setDataType("NUMBER");
+            source.addColumn(id);
+            PK pk = new PK(source);
+            pk.addColumn("id");
+            source.setPk(pk);
 
-            MigrationConfiguration config = mock(MigrationConfiguration.class);
             when(config.sourceIsOnline()).thenReturn(true);
             when(config.getExpEntryTableCfg()).thenReturn(Collections.singletonList(table));
             when(config.getExpSQLCfg()).thenReturn(Collections.emptyList());
@@ -155,6 +180,15 @@ class MigrationTasksSchedulerTest {
             when(context.getConfig()).thenReturn(config);
             when(context.getExportRecExe()).thenReturn(mock(IRunnableExecutor.class));
             when(context.getConnManager()).thenReturn(connManager);
+            try {
+                Connection conn = mock(Connection.class);
+                Statement stmt = mock(Statement.class);
+                when(conn.createStatement()).thenReturn(stmt);
+                when(stmt.executeQuery(anyString())).thenReturn(mock(ResultSet.class));
+                when(connManager.getSourceConnection()).thenReturn(conn);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
             when(taskFactory.createExportTableRecordsTask(table))
                     .thenReturn(mock(TableRecordExportTask.class));
 

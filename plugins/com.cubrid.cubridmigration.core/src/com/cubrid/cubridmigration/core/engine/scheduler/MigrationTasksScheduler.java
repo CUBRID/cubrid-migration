@@ -649,6 +649,12 @@ public class MigrationTasksScheduler {
      * or scheduled until a plan is returned, so a failure cannot leave a partial split behind. Keep
      * it that way when changing this method or {@code TableSplitPlanner#plan}.
      *
+     * <p>A table without a usable split column is turned down from its metadata alone ({@code
+     * TableSplitPlanner#determineSplitColumn}, no DB access), so it never opens the planning
+     * connection. That metadata is the source schema read before the migration starts - the same
+     * {@code srcTable} the plan itself picks its column from - so this decides exactly as the plan
+     * would have.
+     *
      * @param srcTable the table's metadata, already resolved by the caller
      * @param degree requested degree of parallelism (currently always {@link
      *     MigrationConfiguration#getParallelExportDefaultDegree()} - see {@link
@@ -663,9 +669,17 @@ public class MigrationTasksScheduler {
             int degree) {
         Connection conn = null; // NOPMD
         try {
-            conn = context.getConnManager().getSourceConnection();
             TableSplitPlanner planner =
                     new TableSplitPlanner(config.getSourceDBType().getExportHelper());
+            // Turned down from the metadata alone, before any connection is opened. plan() below
+            // makes the same column choice again, on purpose: it stays self-contained for any
+            // caller, and both run on the same srcTable, so the two can never disagree. The
+            // repeat is only an in-memory walk over the PK and indexes.
+            if (planner.determineSplitColumn(srcTable, config.getSourceDBType()) == null) {
+                return ParallelExportPlan.disabled(
+                        srcTable, "No usable split column (PK / unique index / index) was found.");
+            }
+            conn = context.getConnManager().getSourceConnection();
             return planner.plan(
                     conn,
                     srcTable,
