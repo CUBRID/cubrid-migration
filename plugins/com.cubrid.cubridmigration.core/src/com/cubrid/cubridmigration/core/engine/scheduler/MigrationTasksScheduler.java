@@ -624,13 +624,37 @@ public class MigrationTasksScheduler {
      * Runs {@code TableSplitPlanner#plan} for one table over a short-lived source connection,
      * acquired and released the same way each individual export task acquires its own connection.
      *
+     * <p>Splitting is only an optimization, so every {@link SQLException} and {@link
+     * RuntimeException} raised while planning falls back to one unsplit task instead of failing the
+     * migration. That covers a query error, the planning connection itself failing ({@code
+     * JDBCConnectErrorException}, which {@code JDBCConManager} wraps every connect failure in - the
+     * planning connection is one more than the export threads hold, so a source with a tight
+     * connection limit can refuse just this one), and a runtime error from the driver. {@link
+     * Error}s are not caught and still stop the migration.
+     *
+     * <p>What the fallback means:
+     *
+     * <ul>
+     *   <li>A source that really is unreachable still fails the migration, as it would without
+     *       splitting: the unsplit task opens its own connection and fails there. The failure is
+     *       only confirmed one connection attempt later.
+     *   <li>A stop in progress still propagates: the planning connection then fails with
+     *       "Disposed.", and the fallback task's submission fails on the interrupted executor.
+     *   <li>A bug in the planner is swallowed the same way and only turns the split off, so the
+     *       migration succeeds without it. The warning logged below, with its stack trace, is the
+     *       only trace - look for it when a split was expected but did not happen.
+     * </ul>
+     *
+     * <p>The fallback relies on planning having no side effects: nothing of the table is registered
+     * or scheduled until a plan is returned, so a failure cannot leave a partial split behind. Keep
+     * it that way when changing this method or {@code TableSplitPlanner#plan}.
+     *
      * @param srcTable the table's metadata, already resolved by the caller
      * @param degree requested degree of parallelism (currently always {@link
      *     MigrationConfiguration#getParallelExportDefaultDegree()} - see {@link
      *     #scheduleTableExport})
-     * @return the plan, or {@code null} if it could not even be attempted (e.g. the planning
-     *     connection/queries failed) - callers should treat this the same as a non-parallelizable
-     *     plan and fall back to a single task
+     * @return the plan, or {@code null} if planning failed - the caller then exports the table as
+     *     one unsplit task
      */
     private ParallelExportPlan planParallelExport(
             MigrationConfiguration config,
@@ -648,7 +672,7 @@ public class MigrationTasksScheduler {
                     config.getSourceDBType(),
                     degree,
                     config.getParallelExportSkewRatioThreshold());
-        } catch (SQLException ex) {
+        } catch (SQLException | RuntimeException ex) {
             LOG.warn(
                     "Failed to plan parallel export for "
                             + table.getOwner()

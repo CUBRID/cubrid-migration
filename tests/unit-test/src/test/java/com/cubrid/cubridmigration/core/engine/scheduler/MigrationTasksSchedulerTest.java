@@ -29,6 +29,7 @@
  */
 package com.cubrid.cubridmigration.core.engine.scheduler;
 
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -42,11 +43,13 @@ import com.cubrid.cubridmigration.core.engine.JDBCConManager;
 import com.cubrid.cubridmigration.core.engine.MigrationContext;
 import com.cubrid.cubridmigration.core.engine.config.MigrationConfiguration;
 import com.cubrid.cubridmigration.core.engine.config.SourceEntryTableConfig;
+import com.cubrid.cubridmigration.core.engine.exception.JDBCConnectErrorException;
 import com.cubrid.cubridmigration.core.engine.executors.IRunnableExecutor;
 import com.cubrid.cubridmigration.core.engine.task.MigrationTaskFactory;
 import com.cubrid.cubridmigration.core.engine.task.exp.TableRecordExportTask;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -55,8 +58,9 @@ import java.util.Collections;
 
 /**
  * Covers which tables {@link MigrationTasksScheduler#createRecords()} lets {@code
- * TableSplitPlanner} split. A table that carries a condition of its own must never reach the
- * planner, which is observable as the planner's first step: opening a source connection.
+ * TableSplitPlanner} split, and what happens when planning fails. A table that carries a condition
+ * of its own must never reach the planner, which is observable as the planner's first step: opening
+ * a source connection.
  */
 @DisplayName("MigrationTasksScheduler")
 class MigrationTasksSchedulerTest {
@@ -95,6 +99,22 @@ class MigrationTasksSchedulerTest {
         // Planning starts by opening a source connection; the table has no usable split column,
         // so it still ends up as one task - but only after having been considered.
         verify(fixture.connManager).getSourceConnection();
+    }
+
+    @Test
+    @DisplayName(
+            "a planning connection that cannot be opened falls back to one unsplit task instead"
+                    + " of aborting the migration")
+    void createRecords_planningConnectionFails_exportsOneUnsplitTask() {
+        Fixture fixture = new Fixture(null);
+        // JDBCConManager wraps every connect failure in this unchecked exception.
+        when(fixture.connManager.getSourceConnection())
+                .thenThrow(new JDBCConnectErrorException("connection refused"));
+
+        assertThatCode(fixture.scheduler::createRecords).doesNotThrowAnyException();
+
+        verify(fixture.taskFactory).createExportTableRecordsTask(fixture.table);
+        verify(fixture.taskFactory, never()).createExportTableRecordsRangeTask(any(), anyString());
     }
 
     /**
