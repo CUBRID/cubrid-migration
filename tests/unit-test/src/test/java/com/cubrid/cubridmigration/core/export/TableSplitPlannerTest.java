@@ -72,7 +72,7 @@ class TableSplitPlannerTest {
 
     // Matches MigrationConfiguration's default so these tests reflect real behavior; individual
     // tests can pass a different value if they need to exercise the threshold itself.
-    private static final double SKEW_RATIO_THRESHOLD = 3.0;
+    private static final double MAX_RANGE_SHARE = 0.75;
 
     private final TableSplitPlanner planner =
             new TableSplitPlanner(DatabaseType.MYSQL.getExportHelper());
@@ -586,8 +586,7 @@ class TableSplitPlannerTest {
         Column id = addColumn(table, "id", "BIGINT");
 
         SkewResult result =
-                planner.validateSkew(
-                        conn, table, id, Collections.emptyList(), SKEW_RATIO_THRESHOLD);
+                planner.validateSkew(conn, table, id, Collections.emptyList(), MAX_RANGE_SHARE);
 
         assertThat(result.isAcceptable()).isTrue();
         assertThat(result.getRangeCounts()).isEmpty();
@@ -616,10 +615,10 @@ class TableSplitPlannerTest {
         when(conn.prepareStatement(anyString())).thenReturn(ps);
         when(ps.executeQuery()).thenReturn(rs1, rs2, rs3, rs4);
 
-        SkewResult result = planner.validateSkew(conn, table, id, ranges, SKEW_RATIO_THRESHOLD);
+        SkewResult result = planner.validateSkew(conn, table, id, ranges, MAX_RANGE_SHARE);
 
         assertThat(result.isAcceptable()).isTrue();
-        assertThat(result.getSkewRatio()).isCloseTo(1.0, offset(0.0001));
+        assertThat(result.getLargestRangeShare()).isCloseTo(0.25, offset(0.0001));
     }
 
     @Test
@@ -642,33 +641,74 @@ class TableSplitPlannerTest {
         when(conn.prepareStatement(anyString())).thenReturn(ps);
         when(ps.executeQuery()).thenReturn(rs1, rs2, rs3, rs4);
 
-        SkewResult result =
-                planner.validateSkew(conn, table, tenantId, ranges, SKEW_RATIO_THRESHOLD);
+        SkewResult result = planner.validateSkew(conn, table, tenantId, ranges, MAX_RANGE_SHARE);
 
         assertThat(result.isAcceptable()).isFalse();
-        assertThat(result.getSkewRatio()).isCloseTo(3.6, offset(0.0001));
+        assertThat(result.getLargestRangeShare()).isCloseTo(0.9, offset(0.0001));
     }
 
     @Test
-    @DisplayName("a stricter (lower) threshold can reject a split a looser one would accept")
-    void validateSkew_stricterThreshold_rejectsSplitLooserThresholdWouldAccept() throws Exception {
+    @DisplayName("a stricter (lower) limit can reject a split a looser one would accept")
+    void validateSkew_stricterLimit_rejectsSplitLooserLimitWouldAccept() throws Exception {
         Table table = createTable("orders");
         Column id = addColumn(table, "id", "BIGINT");
         List<SplitRange> ranges =
                 Arrays.asList(new SplitRange(1L, 500L), new SplitRange(501L, 1000L));
 
-        ResultSet rs1 = countResultSet(80L);
-        ResultSet rs2 = countResultSet(20L);
+        ResultSet rs1 = countResultSet(60L);
+        ResultSet rs2 = countResultSet(40L);
 
         Connection conn = mock(Connection.class);
         PreparedStatement ps = mock(PreparedStatement.class);
         when(conn.prepareStatement(anyString())).thenReturn(ps);
         when(ps.executeQuery()).thenReturn(rs1, rs2);
 
-        // ratio = 80 / 50 = 1.6: acceptable under the default 3.0 threshold, not under 1.5.
-        SkewResult result = planner.validateSkew(conn, table, id, ranges, 1.5);
+        // share = 60 / 100 = 0.6: acceptable under the default 0.75 limit, not under 0.55.
+        SkewResult result = planner.validateSkew(conn, table, id, ranges, 0.55);
 
         assertThat(result.isAcceptable()).isFalse();
+    }
+
+    @ParameterizedTest(name = "[{index}] counts {0} -> largest share {1}, acceptable={2}")
+    @DisplayName("the largest range's share alone decides, whatever the number of ranges")
+    @MethodSource("rangeCountVerdicts")
+    void validateSkew_largestShare_decidesAtEveryRangeCount(
+            List<Long> counts, double largestShare, boolean acceptable) throws Exception {
+        Table table = createTable("orders");
+        Column id = addColumn(table, "id", "BIGINT");
+        SplitRange[] ranges = new SplitRange[counts.size()];
+        ResultSet[] countResults = new ResultSet[counts.size()];
+        for (int i = 0; i < counts.size(); i++) {
+            ranges[i] = new SplitRange((long) i, (long) i + 1);
+            countResults[i] = countResultSet(counts.get(i));
+        }
+
+        Connection conn = mock(Connection.class);
+        PreparedStatement ps = mock(PreparedStatement.class);
+        when(conn.prepareStatement(anyString())).thenReturn(ps);
+        when(ps.executeQuery())
+                .thenReturn(countResults[0], Arrays.copyOfRange(countResults, 1, counts.size()));
+
+        SkewResult result =
+                planner.validateSkew(conn, table, id, Arrays.asList(ranges), MAX_RANGE_SHARE);
+
+        assertThat(result.getLargestRangeShare()).isCloseTo(largestShare, offset(0.0001));
+        assertThat(result.isAcceptable()).isEqualTo(acceptable);
+    }
+
+    private static Stream<Arguments> rangeCountVerdicts() {
+        return Stream.of(
+                // Two ranges. A max/ideal ratio can never pass 2.0 here, so the former ratio
+                // limit of 3.0 accepted every one of these, the 80/20 and 99/1 splits included.
+                Arguments.of(Arrays.asList(50L, 50L), 0.5, true),
+                Arguments.of(Arrays.asList(75L, 25L), 0.75, true),
+                Arguments.of(Arrays.asList(80L, 20L), 0.8, false),
+                Arguments.of(Arrays.asList(99L, 1L), 0.99, false),
+                // Three ranges: the ratio topped out at 3.0, the old limit itself.
+                Arguments.of(Arrays.asList(90L, 5L, 5L), 0.9, false),
+                // Eight ranges: 44% in one range still exports about 2.3 times faster than one
+                // unsplit task, which the ratio limit (44 / 12.5 = 3.52) used to throw away.
+                Arguments.of(Arrays.asList(44L, 8L, 8L, 8L, 8L, 8L, 8L, 8L), 0.44, true));
     }
 
     @Test
@@ -692,7 +732,7 @@ class TableSplitPlannerTest {
         when(conn.prepareStatement(anyString())).thenReturn(ps);
         when(ps.executeQuery()).thenReturn(rs1, rs2, rs3);
 
-        planner.validateSkew(conn, table, id, ranges, SKEW_RATIO_THRESHOLD);
+        planner.validateSkew(conn, table, id, ranges, MAX_RANGE_SHARE);
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(conn, org.mockito.Mockito.times(3)).prepareStatement(sql.capture());
@@ -720,8 +760,7 @@ class TableSplitPlannerTest {
         addColumn(table, "id", "BIGINT");
         setSinglePk(table, "id");
 
-        ParallelExportPlan plan =
-                planner.plan(conn, table, DatabaseType.MYSQL, 1, SKEW_RATIO_THRESHOLD);
+        ParallelExportPlan plan = planner.plan(conn, table, DatabaseType.MYSQL, 1, MAX_RANGE_SHARE);
 
         assertThat(plan.isParallelizable()).isFalse();
         assertThat(plan.getDisabledReason()).isNotBlank();
@@ -735,8 +774,7 @@ class TableSplitPlannerTest {
         Table table = createTable("logs");
         addColumn(table, "message", "VARCHAR");
 
-        ParallelExportPlan plan =
-                planner.plan(conn, table, DatabaseType.MYSQL, 4, SKEW_RATIO_THRESHOLD);
+        ParallelExportPlan plan = planner.plan(conn, table, DatabaseType.MYSQL, 4, MAX_RANGE_SHARE);
 
         assertThat(plan.isParallelizable()).isFalse();
         assertThat(plan.getDisabledReason()).isNotBlank();
@@ -757,8 +795,7 @@ class TableSplitPlannerTest {
         when(conn.createStatement()).thenReturn(stmt);
         when(stmt.executeQuery(anyString())).thenReturn(minMaxRs);
 
-        ParallelExportPlan plan =
-                planner.plan(conn, table, DatabaseType.MYSQL, 4, SKEW_RATIO_THRESHOLD);
+        ParallelExportPlan plan = planner.plan(conn, table, DatabaseType.MYSQL, 4, MAX_RANGE_SHARE);
 
         assertThat(plan.isParallelizable()).isFalse();
         assertThat(plan.getDisabledReason()).isNotBlank();
@@ -787,8 +824,7 @@ class TableSplitPlannerTest {
         when(conn.prepareStatement(anyString())).thenReturn(ps);
         when(ps.executeQuery()).thenReturn(rs1, rs2, rs3, rs4);
 
-        ParallelExportPlan plan =
-                planner.plan(conn, table, DatabaseType.MYSQL, 4, SKEW_RATIO_THRESHOLD);
+        ParallelExportPlan plan = planner.plan(conn, table, DatabaseType.MYSQL, 4, MAX_RANGE_SHARE);
 
         assertThat(plan.isParallelizable()).isFalse();
         assertThat(plan.getDisabledReason()).isNotBlank();
@@ -816,8 +852,7 @@ class TableSplitPlannerTest {
         when(conn.prepareStatement(anyString())).thenReturn(ps);
         when(ps.executeQuery()).thenReturn(rs1, rs2, rs3, rs4);
 
-        ParallelExportPlan plan =
-                planner.plan(conn, table, DatabaseType.MYSQL, 4, SKEW_RATIO_THRESHOLD);
+        ParallelExportPlan plan = planner.plan(conn, table, DatabaseType.MYSQL, 4, MAX_RANGE_SHARE);
 
         assertThat(plan.isParallelizable()).isTrue();
         assertThat(plan.getSplitColumn()).isEqualTo(id);
@@ -847,8 +882,7 @@ class TableSplitPlannerTest {
         when(conn.prepareStatement(anyString())).thenReturn(ps);
         when(ps.executeQuery()).thenReturn(rs1, rs2);
 
-        ParallelExportPlan plan =
-                planner.plan(conn, table, DatabaseType.MYSQL, 2, SKEW_RATIO_THRESHOLD);
+        ParallelExportPlan plan = planner.plan(conn, table, DatabaseType.MYSQL, 2, MAX_RANGE_SHARE);
 
         assertThat(plan.isParallelizable()).isTrue();
         assertThat(plan.getSplitColumn()).isEqualTo(seq);
@@ -875,8 +909,7 @@ class TableSplitPlannerTest {
         when(conn.prepareStatement(anyString())).thenReturn(ps);
         when(ps.executeQuery()).thenReturn(rs1, rs2);
 
-        ParallelExportPlan plan =
-                planner.plan(conn, table, DatabaseType.MYSQL, 2, SKEW_RATIO_THRESHOLD);
+        ParallelExportPlan plan = planner.plan(conn, table, DatabaseType.MYSQL, 2, MAX_RANGE_SHARE);
 
         assertThat(plan.isParallelizable()).isTrue();
         assertThat(plan.getSplitColumn()).isEqualTo(seq);
@@ -905,8 +938,7 @@ class TableSplitPlannerTest {
         when(conn.prepareStatement(anyString())).thenReturn(ps);
         when(ps.executeQuery()).thenReturn(rs1, rs2);
 
-        ParallelExportPlan plan =
-                planner.plan(conn, table, DatabaseType.MYSQL, 2, SKEW_RATIO_THRESHOLD);
+        ParallelExportPlan plan = planner.plan(conn, table, DatabaseType.MYSQL, 2, MAX_RANGE_SHARE);
 
         assertThat(plan.isParallelizable()).isTrue();
         assertThat(plan.getSplitColumn()).isEqualTo(tenantId);
@@ -988,7 +1020,7 @@ class TableSplitPlannerTest {
                 table,
                 column,
                 Collections.singletonList(new SplitRange(null, 26L)),
-                SKEW_RATIO_THRESHOLD);
+                MAX_RANGE_SHARE);
 
         String tableRef = open + "Sales Dept" + close + "." + open + "Order Items" + close;
         verify(conn)

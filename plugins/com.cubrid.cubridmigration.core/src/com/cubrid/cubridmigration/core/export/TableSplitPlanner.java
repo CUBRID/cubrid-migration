@@ -61,10 +61,10 @@ import java.util.function.Function;
  * source database's {@link DBExportHelper}, the same way the export queries quote them, so names
  * that are reserved words, contain spaces or are case-sensitive work as they do in a normal export.
  *
- * <p>The skew ratio threshold used by {@link #validateSkew} and {@link #plan} is intentionally not
- * a constant here - callers should read it from {@code MigrationConfiguration
- * #getParallelExportSkewRatioThreshold()} so it stays a single user/ops-tunable knob instead of a
- * value baked into this class.
+ * <p>The largest-range share limit used by {@link #validateSkew} and {@link #plan} is intentionally
+ * not a constant here - callers should read it from {@code MigrationConfiguration
+ * #getParallelExportMaxRangeShare()} so it stays a single user/ops-tunable knob instead of a value
+ * baked into this class.
  *
  * <p>Split key priority, cheapest/safest first:
  *
@@ -408,13 +408,19 @@ public class TableSplitPlanner {
      * once as a validation step - see the earlier discussion on why this is acceptable even though
      * using COUNT(*) to *build* ranges in the first place would not be.
      *
+     * <p>The verdict is the largest range's share of all rows, not its ratio to the ideal per-range
+     * count: the ratio can never exceed the number of ranges, so any ratio limit at or above the
+     * degree accepted every split however lopsided (a limit of 3.0 let every 2- and 3-range split
+     * through). A share means the same thing at every degree, and its inverse bounds the speed-up
+     * the split can give - the export takes at least as long as its largest range.
+     *
      * @param conn a short-lived connection to the source database, owned by the caller
      * @param table source table metadata
      * @param splitColumn column the ranges were computed against
      * @param ranges ranges from {@link #calculateRanges}
-     * @param skewRatioThreshold above this max/ideal row-count ratio a split is considered too
-     *     skewed to be worth parallelizing; read this from {@code MigrationConfiguration
-     *     #getParallelExportSkewRatioThreshold()} rather than hardcoding it at the call site
+     * @param maxRangeShare the largest share of all rows (0 to 1) one range may hold for the split
+     *     to be worth parallelizing; read this from {@code MigrationConfiguration
+     *     #getParallelExportMaxRangeShare()} rather than hardcoding it at the call site
      * @return per-range counts plus a skew verdict
      * @throws SQLException if a COUNT(*) query fails
      */
@@ -423,7 +429,7 @@ public class TableSplitPlanner {
             Table table,
             Column splitColumn,
             List<SplitRange> ranges,
-            double skewRatioThreshold)
+            double maxRangeShare)
             throws SQLException {
         if (CollectionUtils.isEmpty(ranges)) {
             return new SkewResult(Collections.<Long>emptyList(), 0d, true);
@@ -455,11 +461,9 @@ public class TableSplitPlanner {
             }
         }
 
-        double idealPerRange = (double) total / ranges.size();
-        double maxCount = Collections.max(counts);
-        double skewRatio = idealPerRange <= 0 ? 0 : maxCount / idealPerRange;
-        boolean acceptable = skewRatio <= skewRatioThreshold;
-        return new SkewResult(counts, skewRatio, acceptable);
+        double largestShare = total <= 0 ? 0 : (double) Collections.max(counts) / total;
+        boolean acceptable = largestShare <= maxRangeShare;
+        return new SkewResult(counts, largestShare, acceptable);
     }
 
     /**
@@ -473,8 +477,8 @@ public class TableSplitPlanner {
      * @param table source table metadata
      * @param sourceDbType the migration's source database type
      * @param requestedDegree how many parallel workers the user asked for
-     * @param skewRatioThreshold see {@link #validateSkew}; read this from {@code
-     *     MigrationConfiguration#getParallelExportSkewRatioThreshold()}
+     * @param maxRangeShare see {@link #validateSkew}; read this from {@code
+     *     MigrationConfiguration#getParallelExportMaxRangeShare()}
      * @return a plan that is either enabled with computed ranges, or disabled with a reason
      * @throws SQLException if any of the underlying queries fail
      */
@@ -483,7 +487,7 @@ public class TableSplitPlanner {
             Table table,
             DatabaseType sourceDbType,
             int requestedDegree,
-            double skewRatioThreshold)
+            double maxRangeShare)
             throws SQLException {
         if (requestedDegree <= 1) {
             return ParallelExportPlan.disabled(table, "Requested degree of parallelism is <= 1.");
@@ -502,12 +506,16 @@ public class TableSplitPlanner {
                     table, "Could not compute more than one range (empty table or single value).");
         }
 
-        SkewResult skew = validateSkew(conn, table, splitColumn, ranges, skewRatioThreshold);
+        SkewResult skew = validateSkew(conn, table, splitColumn, ranges, maxRangeShare);
         if (!skew.isAcceptable()) {
             return ParallelExportPlan.disabled(
                     table,
-                    "Row distribution across ranges is too skewed (ratio="
-                            + skew.getSkewRatio()
+                    "Row distribution across ranges is too skewed (largest range share="
+                            + skew.getLargestRangeShare()
+                            + ", limit="
+                            + maxRangeShare
+                            + ", counts="
+                            + skew.getRangeCounts()
                             + ").");
         }
 
@@ -628,12 +636,17 @@ public class TableSplitPlanner {
     /** Per-range row counts and the resulting skew verdict from {@link #validateSkew}. */
     public static final class SkewResult {
         private final List<Long> rangeCounts;
-        private final double skewRatio;
+        private final double largestRangeShare;
         private final boolean acceptable;
 
-        public SkewResult(List<Long> rangeCounts, double skewRatio, boolean acceptable) {
+        /**
+         * @param rangeCounts row count of each range, in range order
+         * @param largestRangeShare the largest range's share of all rows, 0 to 1
+         * @param acceptable whether that share is within the configured limit
+         */
+        public SkewResult(List<Long> rangeCounts, double largestRangeShare, boolean acceptable) {
             this.rangeCounts = rangeCounts;
-            this.skewRatio = skewRatio;
+            this.largestRangeShare = largestRangeShare;
             this.acceptable = acceptable;
         }
 
@@ -641,8 +654,11 @@ public class TableSplitPlanner {
             return rangeCounts;
         }
 
-        public double getSkewRatio() {
-            return skewRatio;
+        /**
+         * @return the largest range's share of all rows, 0 to 1 (0 when there are no rows)
+         */
+        public double getLargestRangeShare() {
+            return largestRangeShare;
         }
 
         public boolean isAcceptable() {

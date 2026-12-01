@@ -274,9 +274,11 @@ public class MigrationConfiguration {
 
     private int pageFetchCount = 1000;
 
-    // Above this max-range/ideal-range row-count ratio, TableSplitPlanner treats a table's
-    // parallel export range split as too skewed to be worth it. See TableSplitPlanner#validateSkew.
-    private double parallelExportSkewRatioThreshold = 3.0;
+    // When one range would hold more than this share of a table's rows, TableSplitPlanner treats
+    // the range split as too skewed to be worth it (the export could then be at most 1 / 0.75,
+    // about 1.33 times faster). 0.75 gives the same verdicts as the former max/ideal ratio limit
+    // of 3.0 at the default degree of 4. See TableSplitPlanner#validateSkew.
+    private double parallelExportMaxRangeShare = 0.75;
 
     // Global switch for parallel range export. These three global knobs are the only control
     // surface; there is no per-table setting - see MigrationTasksScheduler#scheduleTableExport.
@@ -3588,8 +3590,8 @@ public class MigrationConfiguration {
         return pageFetchCount;
     }
 
-    public double getParallelExportSkewRatioThreshold() {
-        return parallelExportSkewRatioThreshold;
+    public double getParallelExportMaxRangeShare() {
+        return parallelExportMaxRangeShare;
     }
 
     public boolean isParallelExportEnabled() {
@@ -5421,8 +5423,8 @@ public class MigrationConfiguration {
         this.pageFetchCount = pageFetchCount;
     }
 
-    public void setParallelExportSkewRatioThreshold(double parallelExportSkewRatioThreshold) {
-        this.parallelExportSkewRatioThreshold = parallelExportSkewRatioThreshold;
+    public void setParallelExportMaxRangeShare(double parallelExportMaxRangeShare) {
+        this.parallelExportMaxRangeShare = parallelExportMaxRangeShare;
     }
 
     public void setParallelExportEnabled(boolean parallelExportEnabled) {

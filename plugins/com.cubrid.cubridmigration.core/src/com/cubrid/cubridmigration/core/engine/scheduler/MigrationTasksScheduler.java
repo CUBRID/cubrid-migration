@@ -613,8 +613,10 @@ public class MigrationTasksScheduler {
                         + plan.getSplitBasis().getDescription()
                         + "), ranges="
                         + ranges.size()
-                        + ", skewRatio="
-                        + plan.getSkewResult().getSkewRatio());
+                        + ", largestRangeShare="
+                        + plan.getSkewResult().getLargestRangeShare()
+                        + ", rangeCounts="
+                        + plan.getSkewResult().getRangeCounts());
         context.getStatusMgr()
                 .registerExportRangeCount(table.getOwner(), table.getName(), ranges.size());
         TableSplitPlanner planner =
@@ -697,7 +699,7 @@ public class MigrationTasksScheduler {
                     srcTable,
                     config.getSourceDBType(),
                     degree,
-                    config.getParallelExportSkewRatioThreshold());
+                    config.getParallelExportMaxRangeShare());
         } catch (SQLException | RuntimeException ex) {
             LOG.warn(
                     "Failed to plan parallel export for "

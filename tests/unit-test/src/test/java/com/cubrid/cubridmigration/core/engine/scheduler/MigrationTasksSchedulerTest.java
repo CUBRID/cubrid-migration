@@ -189,7 +189,7 @@ class MigrationTasksSchedulerTest {
             when(config.isParallelExportEnabled()).thenReturn(true);
             when(config.getParallelExportMinRowCount()).thenReturn(1_000_000L);
             when(config.getParallelExportDefaultDegree()).thenReturn(4);
-            when(config.getParallelExportSkewRatioThreshold()).thenReturn(3.0);
+            when(config.getParallelExportMaxRangeShare()).thenReturn(0.75);
             when(config.getSrcTableSchema("owner", "orders")).thenReturn(source);
             when(config.getSourceDBType()).thenReturn(DatabaseType.ORACLE);
 
