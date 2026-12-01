@@ -265,9 +265,7 @@ public class PerformanceSettingsDialog extends Dialog {
                             updateParallelExportFields();
                             if (btnParallelExportEnabled.getSelection()) {
                                 UICommonTool.openInformationBox(
-                                        getShell(),
-                                        Messages.msgWarning,
-                                        Messages.msgParallelExport);
+                                        getShell(), Messages.msgWarning, parallelExportNotice());
                             }
                         }
 
@@ -335,6 +333,18 @@ public class PerformanceSettingsDialog extends Dialog {
                 btnParallelExportEnabled.getEnabled() && btnParallelExportEnabled.getSelection();
         txtParallelExportDefaultDegree.setEnabled(on);
         txtParallelExportMinRowCount.setEnabled(on);
+    }
+
+    /**
+     * The notice shown when parallel export is turned on. With an online target it also says that
+     * the gain may be small: splitting only reads a table in parallel, while its rows are still
+     * written to the target database by that table's import threads, usually the slower side.
+     */
+    private String parallelExportNotice() {
+        if (!config.targetIsOnline()) {
+            return Messages.msgParallelExport;
+        }
+        return Messages.msgParallelExport + "\n\n" + Messages.msgParallelExportOnlineTarget;
     }
 
     /**
