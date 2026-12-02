@@ -32,6 +32,7 @@ package com.cubrid.cubridmigration.core.engine.template.reader.node;
 import static com.cubrid.cubridmigration.core.engine.template.TemplateTags.ATTR_COMMIT_COUNT;
 import static com.cubrid.cubridmigration.core.engine.template.TemplateTags.ATTR_EXPORT_THREAD;
 import static com.cubrid.cubridmigration.core.engine.template.TemplateTags.ATTR_PARALLEL_EXPORT_DEFAULT_DEGREE;
+import static com.cubrid.cubridmigration.core.engine.template.TemplateTags.ATTR_PARALLEL_EXPORT_MIN_ROW_COUNT;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -44,7 +45,10 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.xml.sax.helpers.AttributesImpl;
 
-/** Covers how {@link ParametersNodeHandler} reads the parallel export degree of a script. */
+/**
+ * Covers how {@link ParametersNodeHandler} reads the parallel export degree and minimum row count
+ * of a script.
+ */
 @DisplayName("ParametersNodeHandler")
 class ParametersNodeHandlerTest {
 
@@ -105,6 +109,63 @@ class ParametersNodeHandlerTest {
 
         assertThat(config.getParallelExportDefaultDegree())
                 .isEqualTo(MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_DEGREE);
+    }
+
+    @ParameterizedTest(name = "[{index}] parallel_export_min_row_count=\"{0}\" -> {1}")
+    @DisplayName("a script minimum row count is held to 0..2147483647 like the settings dialog")
+    @CsvSource({
+        // Inside the range: read as written, sign and surrounding blanks allowed.
+        "1000000,       1000000",
+        "100,           100",
+        "+5000,         5000",
+        "' 100 ',       100",
+        // 0 is "no minimum", the same as 1: only an empty table stays below it.
+        "0,             0",
+        "2147483647,    2147483647",
+        // Below the range: read as 0, including a number too long for a long.
+        "-1,            0",
+        "-99999999999999999999, 0",
+        // Above the range: read as the largest value the dialog holds, which no table reaches. A
+        // number too long for a long is still above the range, not "not a number".
+        "2147483648,    2147483647",
+        "3000000000,    2147483647",
+        "99999999999999999999, 2147483647",
+    })
+    void parse_scriptMinRowCount_isReadWithinTheRange(String scriptValue, long expected) {
+        AttributesImpl attributes = requiredParameters();
+        attributes.addAttribute("", "", ATTR_PARALLEL_EXPORT_MIN_ROW_COUNT, "CDATA", scriptValue);
+        MigrationConfiguration config = new MigrationConfiguration();
+
+        HANDLER.parse(config, attributes);
+
+        assertThat(config.getParallelExportMinRowCount()).isEqualTo(expected);
+    }
+
+    @ParameterizedTest(name = "[{index}] parallel_export_min_row_count=\"{0}\" -> 1000000")
+    @DisplayName("a script minimum row count that is not a whole number falls back to 1000000")
+    @ValueSource(strings = {"abc", "", "   ", "1.5", "1e6", "1,000,000", "100abc", "--5"})
+    void parse_nonNumericMinRowCount_fallsBackToTheDefault(String scriptValue) {
+        AttributesImpl attributes = requiredParameters();
+        attributes.addAttribute("", "", ATTR_PARALLEL_EXPORT_MIN_ROW_COUNT, "CDATA", scriptValue);
+        MigrationConfiguration config = new MigrationConfiguration();
+        // Start from another value, so the default really has to be set rather than left alone.
+        config.setParallelExportMinRowCount(5L);
+
+        HANDLER.parse(config, attributes);
+
+        assertThat(config.getParallelExportMinRowCount())
+                .isEqualTo(MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT);
+    }
+
+    @Test
+    @DisplayName("a script saved before parallel export existed keeps the default of 1000000 rows")
+    void parse_noMinRowCountAttribute_keepsTheDefault() {
+        MigrationConfiguration config = new MigrationConfiguration();
+
+        HANDLER.parse(config, requiredParameters());
+
+        assertThat(config.getParallelExportMinRowCount())
+                .isEqualTo(MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT);
     }
 
     /** The two attributes the handler reads unconditionally. */

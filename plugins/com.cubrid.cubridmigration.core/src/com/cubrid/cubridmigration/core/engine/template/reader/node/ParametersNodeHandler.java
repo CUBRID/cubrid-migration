@@ -78,7 +78,7 @@ public class ParametersNodeHandler {
         }
         final String parallelMinRowCount = attributes.getValue(ATTR_PARALLEL_EXPORT_MIN_ROW_COUNT);
         if (parallelMinRowCount != null) {
-            config.setParallelExportMinRowCount(Long.parseLong(parallelMinRowCount));
+            config.setParallelExportMinRowCount(readParallelExportMinRowCount(parallelMinRowCount));
         }
         // Optional/new: absent on templates saved before record serialization existed.
         config.setRecordSerializationEnabled(
@@ -135,6 +135,49 @@ public class ParametersNodeHandler {
                             + ".");
         }
         return allowed.intValue();
+    }
+
+    /**
+     * Reads the minimum row count of a script, which can be edited by hand. The settings dialog
+     * only holds 0..{@link MigrationConfiguration#MAX_PARALLEL_EXPORT_MIN_ROW_COUNT}, so a negative
+     * value is read as 0 (no minimum), a larger one as the maximum (no table reaches it, so nothing
+     * is split), and anything that is not a whole number falls back to {@link
+     * MigrationConfiguration#DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT}. Each of these is logged, since
+     * the settings dialog would have saved none of them.
+     *
+     * @param value the attribute value as written in the script
+     * @return the minimum row count to use
+     */
+    private static long readParallelExportMinRowCount(String value) {
+        final String text = value.trim();
+        if (!text.matches("[+-]?\\d+")) {
+            LOG.warn(
+                    ATTR_PARALLEL_EXPORT_MIN_ROW_COUNT
+                            + "=\""
+                            + value
+                            + "\" is not a whole number; using the default "
+                            + MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT
+                            + ".");
+            return MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT;
+        }
+        // Compared as a BigInteger, so a number too long for a long is still above the range
+        // rather than "not a number".
+        final BigInteger number = new BigInteger(text);
+        final BigInteger max =
+                BigInteger.valueOf(MigrationConfiguration.MAX_PARALLEL_EXPORT_MIN_ROW_COUNT);
+        final BigInteger allowed = number.max(BigInteger.ZERO).min(max);
+        if (allowed.compareTo(number) != 0) {
+            LOG.warn(
+                    ATTR_PARALLEL_EXPORT_MIN_ROW_COUNT
+                            + "="
+                            + text
+                            + " is outside 0.."
+                            + max
+                            + "; using "
+                            + allowed
+                            + ".");
+        }
+        return allowed.longValue();
     }
 
     private void setOtherParamIfPresent(

@@ -301,7 +301,16 @@ public class MigrationConfiguration {
     // extra query) must be at least this many rows before parallel export is even attempted;
     // below this, TableSplitPlanner#plan's connection + MIN/MAX/COUNT round trip would cost more
     // than it could ever save.
-    private long parallelExportMinRowCount = 1_000_000L;
+    private long parallelExportMinRowCount = DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT;
+
+    /** Row count from which a table is split unless the user picks another. */
+    public static final long DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT = 1_000_000L;
+
+    /**
+     * Largest minimum row count the settings dialog can hold. A table is never that large in
+     * practice, so a threshold at this value leaves every table unsplit.
+     */
+    public static final long MAX_PARALLEL_EXPORT_MIN_ROW_COUNT = Integer.MAX_VALUE;
 
     // Opt-in: convert each record to its final dump-file string during export (reusing the same
     // Data2StrTranslator/DBTransformHelper the dump-file importer already uses) instead of during
