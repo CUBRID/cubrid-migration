@@ -47,12 +47,17 @@ import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Label;
+import org.eclipse.swt.widgets.Listener;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Spinner;
 
+import java.math.BigInteger;
 import java.text.MessageFormat;
 import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Performance settings dialog
@@ -83,6 +88,12 @@ public class PerformanceSettingsDialog extends Dialog {
     private Spinner txtParallelExportDefaultDegree;
 
     private Spinner txtParallelExportMinRowCount;
+
+    /** Whether a number outside the degree Spinner's range was typed into it. */
+    private TypedRangeGuard degreeGuard;
+
+    /** Whether a number outside the min-row-count Spinner's range was typed into it. */
+    private TypedRangeGuard minRowCountGuard;
 
     /** What the min-row-count Spinner showed when the dialog opened. */
     private int initialMinRowCountSelection;
@@ -230,16 +241,24 @@ public class PerformanceSettingsDialog extends Dialog {
                     0,
                     1,
                     4);
+            degreeGuard =
+                    new TypedRangeGuard(
+                            txtParallelExportDefaultDegree,
+                            MigrationConfiguration.MIN_PARALLEL_EXPORT_DEGREE,
+                            MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE);
+            txtParallelExportDefaultDegree.addListener(SWT.Verify, degreeGuard);
+            txtParallelExportDefaultDegree.addListener(
+                    SWT.FocusOut, event -> scheduleRangeNotice());
 
             Label lblParallelExportMinRowCount = new Label(container, SWT.NONE);
             lblParallelExportMinRowCount.setLayoutData(
                     new GridData(SWT.RIGHT, SWT.CENTER, false, false));
             lblParallelExportMinRowCount.setText(Messages.lblParallelExportMinRowCount);
-            lblParallelExportMinRowCount.setToolTipText(Messages.ttParallelExportMinRowCount);
+            lblParallelExportMinRowCount.setToolTipText(minRowCountTip());
 
             // The Spinner is int-based, so the threshold is limited to the int range here.
             txtParallelExportMinRowCount = new Spinner(container, SWT.BORDER);
-            txtParallelExportMinRowCount.setToolTipText(Messages.ttParallelExportMinRowCount);
+            txtParallelExportMinRowCount.setToolTipText(minRowCountTip());
             txtParallelExportMinRowCount.setLayoutData(
                     new GridData(SWT.FILL, SWT.CENTER, true, false));
             // The saved threshold is a long, the Spinner only holds an int: show the nearest
@@ -252,6 +271,10 @@ public class PerformanceSettingsDialog extends Dialog {
                     0,
                     100_000,
                     1_000_000);
+            minRowCountGuard =
+                    new TypedRangeGuard(txtParallelExportMinRowCount, 0, Integer.MAX_VALUE);
+            txtParallelExportMinRowCount.addListener(SWT.Verify, minRowCountGuard);
+            txtParallelExportMinRowCount.addListener(SWT.FocusOut, event -> scheduleRangeNotice());
             initialMinRowCountSelection = txtParallelExportMinRowCount.getSelection();
             if (config.getParallelExportMinRowCount() > Integer.MAX_VALUE) {
                 warnMinRowCountOverLimit(config.getParallelExportMinRowCount());
@@ -513,20 +536,109 @@ public class PerformanceSettingsDialog extends Dialog {
         }
     }
 
-    /** Fills the allowed degree range into a message with {0} and {1} placeholders. */
+    /**
+     * Fills the allowed degree range and the default into a message with {0}, {1} and {2}
+     * placeholders.
+     */
     private static String degreeRangeText(String pattern) {
         return MessageFormat.format(
                 pattern,
                 MigrationConfiguration.MIN_PARALLEL_EXPORT_DEGREE,
-                MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE);
+                MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE,
+                MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_DEGREE);
+    }
+
+    /** Fills the largest minimum row count and the default into the min row count tooltip. */
+    private static String minRowCountTip() {
+        NumberFormat format = NumberFormat.getIntegerInstance();
+        return MessageFormat.format(
+                Messages.ttParallelExportMinRowCount,
+                format.format(MigrationConfiguration.MAX_PARALLEL_EXPORT_MIN_ROW_COUNT),
+                format.format(MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT));
+    }
+
+    /**
+     * Tells the user about a degree or minimum row count that is out of range, puts the default
+     * back and leaves the dialog open. Called when OK is pressed and when focus leaves a Spinner;
+     * whichever comes first reports it, the other finds nothing left to report.
+     *
+     * @return whether a notice was shown
+     */
+    private boolean noticeOutOfRangeValues() {
+        // The typed number is checked as well as the text: the text no longer shows it once the
+        // Spinner has lost focus and cut it down to a number in range.
+        boolean degreeInvalid =
+                (degreeGuard != null
+                                && degreeGuard.consumeOutOfRange()
+                                && txtParallelExportDefaultDegree.isEnabled())
+                        || !isParallelExportDegreeTextValid();
+        boolean minRowCountInvalid =
+                minRowCountGuard != null
+                        && minRowCountGuard.consumeOutOfRange()
+                        && txtParallelExportMinRowCount.isEnabled();
+        if (degreeInvalid || minRowCountInvalid) {
+            // Each field that was out of range goes back to its default, and the dialog stays
+            // open so the user sees what is going to be saved.
+            List<String> notices = new ArrayList<String>();
+            if (degreeInvalid) {
+                txtParallelExportDefaultDegree.setSelection(
+                        MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_DEGREE);
+                notices.add(
+                        MessageFormat.format(
+                                Messages.msgParallelExportDegreeOutOfRange,
+                                MigrationConfiguration.MIN_PARALLEL_EXPORT_DEGREE,
+                                MigrationConfiguration.MAX_PARALLEL_EXPORT_DEGREE,
+                                MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_DEGREE));
+            }
+            if (minRowCountInvalid) {
+                txtParallelExportMinRowCount.setSelection(
+                        (int) MigrationConfiguration.DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT);
+                NumberFormat format = NumberFormat.getIntegerInstance();
+                notices.add(
+                        MessageFormat.format(
+                                Messages.msgParallelExportMinRowCountOutOfRange,
+                                format.format(
+                                        MigrationConfiguration.MAX_PARALLEL_EXPORT_MIN_ROW_COUNT),
+                                format.format(
+                                        MigrationConfiguration
+                                                .DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT)));
+            }
+            UICommonTool.openMsgBox(
+                    getShell(),
+                    MessageDialog.WARNING,
+                    Messages.msgWarning,
+                    String.join("\n\n", notices),
+                    new String[] {Messages.btnOK});
+            (degreeInvalid ? txtParallelExportDefaultDegree : txtParallelExportMinRowCount)
+                    .setFocus();
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Reports an out-of-range number once the Spinner has lost focus. It runs after the focus event
+     * has been handled, not inside it, because the notice changes the focus itself. A click on OK
+     * that is still going on then lands on the notice, so OK is pressed again.
+     */
+    private void scheduleRangeNotice() {
+        Shell shell = getShell();
+        if (shell == null || shell.isDisposed()) {
+            return;
+        }
+        shell.getDisplay()
+                .asyncExec(
+                        () -> {
+                            Shell current = getShell();
+                            if (current != null && !current.isDisposed()) {
+                                noticeOutOfRangeValues();
+                            }
+                        });
     }
 
     /** If OK button pressed */
     protected void okPressed() {
-        if (!isParallelExportDegreeTextValid()) {
-            UICommonTool.openErrorBox(
-                    getShell(), degreeRangeText(Messages.msgParallelExportDegreeOutOfRange));
-            txtParallelExportDefaultDegree.setFocus();
+        if (noticeOutOfRangeValues()) {
             return;
         }
         config.setExportThreadCount(txtThreadCount.getSelection());
@@ -552,5 +664,51 @@ public class PerformanceSettingsDialog extends Dialog {
             config.setRecordSerializationEnabled(btnRecordSerializationEnabled.getSelection());
         }
         super.okPressed();
+    }
+
+    /**
+     * Remembers that a number outside a Spinner's range was typed into it. The Spinner keeps such a
+     * number in its text only while it has focus: once focus leaves (a click on OK does that first)
+     * it cuts the number down to the longest leading part still in range (500 becomes 50 in 2..64),
+     * or back to its earlier value when no leading part is, so OK can no longer see what was typed.
+     */
+    private static final class TypedRangeGuard implements Listener {
+        private final Spinner spinner;
+        private final BigInteger min;
+        private final BigInteger max;
+        private boolean outOfRange;
+
+        TypedRangeGuard(Spinner spinner, long min, long max) {
+            this.spinner = spinner;
+            this.min = BigInteger.valueOf(min);
+            this.max = BigInteger.valueOf(max);
+        }
+
+        /** Called before the Spinner's text changes, with the text about to replace a range. */
+        @Override
+        public void handleEvent(Event event) {
+            // The Spinner cutting the number down fires this too, after focus has left.
+            if (!spinner.isFocusControl()) {
+                return;
+            }
+            String current = spinner.getText();
+            String typed =
+                    current.substring(0, event.start) + event.text + current.substring(event.end);
+            outOfRange = !typed.matches("\\d+") || isOutside(new BigInteger(typed));
+        }
+
+        private boolean isOutside(BigInteger value) {
+            return value.compareTo(min) < 0 || value.compareTo(max) > 0;
+        }
+
+        /**
+         * @return whether the last thing typed was out of range (or empty); forgets it, so the
+         *     value the Spinner shows afterwards is accepted as it is
+         */
+        boolean consumeOutOfRange() {
+            boolean result = outOfRange;
+            outOfRange = false;
+            return result;
+        }
     }
 }
