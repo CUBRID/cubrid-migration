@@ -1830,6 +1830,48 @@ class MigrationConfigurationTest {
             assertThat(config.getTargetTableSchema()).hasSize(1);
         }
 
+        @ParameterizedTest
+        @CsvSource({
+            "unload, false, db1_shared, db2_shared",
+            "cubrid, false, db1_shared, db2_shared",
+            "unload, true, shared, shared"
+        })
+        @DisplayName(
+                "same-named XML tables get database prefixes when the target has no user schemas")
+        void xmlTableTargetsRespectUserSchemas(
+                String destination, boolean addUserSchema, String db1Target, String db2Target) {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.setSourceType(MigrationConfiguration.XML);
+            config.setDestTypeName(destination);
+            config.setAddUserSchema(addUserSchema);
+            Catalog catalog = new Catalog();
+            catalog.setDatabaseType(DatabaseType.MYSQL);
+            addTableWithColumn(catalog, "DB1", "shared", "datetime");
+            addTableWithColumn(catalog, "DB2", "shared", "text");
+            Schema db1 = catalog.getSchemaByName("DB1");
+            db1.setTargetSchemaName("DB1");
+            catalog.getSchemaByName("DB2").setTargetSchemaName("DB2");
+            Table unique = new Table();
+            unique.setName("only_in_db1");
+            unique.setOwner("DB1");
+            db1.addTable(unique);
+
+            config.setSrcCatalog(catalog, true);
+
+            assertThat(config.getExpEntryTableCfg("DB1", "shared").getTarget())
+                    .isEqualTo(db1Target);
+            assertThat(config.getExpEntryTableCfg("DB2", "shared").getTarget())
+                    .isEqualTo(db2Target);
+            assertThat(config.getExpEntryTableCfg("DB1", "only_in_db1").getTarget())
+                    .isEqualTo("only_in_db1");
+            assertThat(config.getTargetTableSchema())
+                    .extracting(Table::getOwner, Table::getName)
+                    .containsExactlyInAnyOrder(
+                            tuple("DB1", db1Target),
+                            tuple("DB2", db2Target),
+                            tuple("DB1", "only_in_db1"));
+        }
+
         @Test
         @DisplayName("a column lookup uses both its database and table identity")
         void columnLookup_usesItsSchemaAndTable() {

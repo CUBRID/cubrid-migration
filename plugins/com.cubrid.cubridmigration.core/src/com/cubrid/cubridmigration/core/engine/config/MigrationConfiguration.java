@@ -1400,7 +1400,7 @@ public class MigrationConfiguration {
         List<SourceEntryTableConfig> tempExpEntryTables = new ArrayList<SourceEntryTableConfig>();
         Map<String, Table> tempTarTables = new TreeMap<String, Table>();
         List<Schema> schemas = srcCatalog.getSchemas();
-        Map<String, Integer> allTablesCountMap = srcCatalog.getAllTablesCountMap();
+        Map<String, Integer> allTablesCountMap = getTableNameCountsForTarget();
         for (Schema sourceDBSchema : schemas) {
             String prefix = "";
             if (StringUtils.isNotBlank(sourceDBSchema.getName())) {
@@ -1420,7 +1420,7 @@ public class MigrationConfiguration {
                     setc.setTarget(
                             getTargetName(
                                     setc.isChangeTableName(),
-                                    srcTable.getOwner(),
+                                    StringUtils.lowerCase(srcTable.getOwner()),
                                     srcTable.getName()));
                     setc.setHasPK(srcTable.hasPK());
 
@@ -1520,6 +1520,20 @@ public class MigrationConfiguration {
         if (isTarSchemaDuplicate) {
             repareN21MigrationSetting();
         }
+    }
+
+    private Map<String, Integer> getTableNameCountsForTarget() {
+        if (addUserSchema || !isMultiDatabaseXMLDump()) {
+            return srcCatalog.getAllTablesCountMap();
+        }
+        // XML sources skip the online catalog's duplicate-name check.
+        Map<String, Integer> counts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (Schema schema : srcCatalog.getSchemas()) {
+            for (Table table : schema.getTables()) {
+                counts.merge(table.getName(), 1, Integer::sum);
+            }
+        }
+        return counts;
     }
 
     /**
