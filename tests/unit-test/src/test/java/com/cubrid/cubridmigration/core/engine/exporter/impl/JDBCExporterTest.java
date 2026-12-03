@@ -30,7 +30,6 @@
 package com.cubrid.cubridmigration.core.engine.exporter.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -52,8 +51,6 @@ import com.cubrid.cubridmigration.core.engine.config.SourceEntryTableConfig;
 import com.cubrid.cubridmigration.core.engine.config.SourceSQLTableConfig;
 import com.cubrid.cubridmigration.core.engine.config.SourceTableConfig;
 import com.cubrid.cubridmigration.core.export.DBExportHelper;
-import com.cubrid.cubridmigration.cubrid.Data2StrTranslator;
-import com.cubrid.cubridmigration.testutil.TestColumnFactory;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -64,15 +61,12 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 /**
  * Covers {@link JDBCExporter#combineCondition}, the export loop of {@link
  * JDBCExporter#exportTableRecords(SourceTableConfig, String, RecordExportedListener)}, {@link
- * JDBCExporter#isLatestPage}, {@link JDBCExporter#resolveSerializationTargetColumns}, the record
- * serialization fallback ({@link JDBCExporter#serializeRecord}, {@link
- * JDBCExporter#noteSerializationFallback}) and {@link JDBCExporter#getResultSet}.
+ * JDBCExporter#isLatestPage} and {@link JDBCExporter#getResultSet}.
  *
  * <p>Export loop regression note: most dialects' {@code getPagedSelectSQL} is a no-op (the SQL
  * comes back unchanged), so one execution already returns everything the query matches. For those
@@ -240,183 +234,11 @@ class JDBCExporterTest {
         assertThat(exporter.isLatestPage(table, 500, 500)).isTrue();
     }
 
-    @Test
-    @DisplayName(
-            "serialization switched off: no target lookup at all, and the table is not"
-                    + " serialized")
-    void resolveSerializationTargetColumns_serializationDisabled_returnsNullWithoutLookup() {
-        MigrationConfiguration config = mock(MigrationConfiguration.class);
-        when(config.isRecordSerializationEnabled()).thenReturn(false);
-        when(config.targetIsDBDump()).thenReturn(true);
-        exporter.setConfig(config);
-
-        Column[] result =
-                exporter.resolveSerializationTargetColumns(
-                        entryTable("orders"), "HR.orders", exportColumns("ID"));
-
-        assertThat(result).isNull();
-        verify(config, never()).getTargetTableSchema(anyString());
-    }
-
-    @Test
-    @DisplayName("a non-dump (online) target is never serialized, even when the option is on")
-    void resolveSerializationTargetColumns_onlineTarget_returnsNull() {
-        MigrationConfiguration config = mock(MigrationConfiguration.class);
-        when(config.isRecordSerializationEnabled()).thenReturn(true);
-        when(config.targetIsDBDump()).thenReturn(false);
-        exporter.setConfig(config);
-
-        Column[] result =
-                exporter.resolveSerializationTargetColumns(
-                        entryTable("orders"), "HR.orders", exportColumns("ID"));
-
-        assertThat(result).isNull();
-        verify(config, never()).getTargetTableSchema(anyString());
-    }
-
-    @Test
-    @DisplayName("an eligible table gets its resolved target columns, in export-column order")
-    void resolveSerializationTargetColumns_eligibleTable_returnsTargetColumns() {
-        Column id = TestColumnFactory.createColumn("ID", "integer", null, null);
-        Column name = TestColumnFactory.createColumn("NAME", "varchar", 30, null);
-        exporter.setConfig(dumpConfigWithTargetTable("orders", name, id));
-        exporter.setUnloadFileUtil(mock(Data2StrTranslator.class));
-
-        Column[] result =
-                exporter.resolveSerializationTargetColumns(
-                        entryTable("orders"), "HR.orders", exportColumns("ID", "NAME"));
-
-        assertThat(result).containsExactly(id, name);
-    }
-
-    @Test
-    @DisplayName("a LOB target column keeps the whole table on the importer's conversion path")
-    void resolveSerializationTargetColumns_lobColumn_returnsNull() {
-        Column id = TestColumnFactory.createColumn("ID", "integer", null, null);
-        Column doc = TestColumnFactory.createColumn("DOC", "clob", null, null);
-        exporter.setConfig(dumpConfigWithTargetTable("orders", id, doc));
-        exporter.setUnloadFileUtil(mock(Data2StrTranslator.class));
-
-        Column[] result =
-                exporter.resolveSerializationTargetColumns(
-                        entryTable("orders"), "HR.orders", exportColumns("ID", "DOC"));
-
-        assertThat(result).isNull();
-    }
-
-    @Test
-    @DisplayName("a column with a user-defined data handler cannot be pre-converted")
-    void resolveSerializationTargetColumns_userDataHandler_returnsNull() {
-        Column id = TestColumnFactory.createColumn("ID", "integer", null, null);
-        exporter.setConfig(dumpConfigWithTargetTable("orders", id));
-        exporter.setUnloadFileUtil(mock(Data2StrTranslator.class));
-        List<SourceColumnConfig> columns = exportColumns("ID");
-        columns.get(0).setUserDataHandler("my.Handler#convert");
-
-        Column[] result =
-                exporter.resolveSerializationTargetColumns(
-                        entryTable("orders"), "HR.orders", columns);
-
-        assertThat(result).isNull();
-    }
-
-    @Test
-    @DisplayName("a target table that does not exist yet cannot be serialized against")
-    void resolveSerializationTargetColumns_missingTargetTable_returnsNull() {
-        MigrationConfiguration config = mock(MigrationConfiguration.class);
-        when(config.isRecordSerializationEnabled()).thenReturn(true);
-        when(config.targetIsDBDump()).thenReturn(true);
-        when(config.getTargetTableSchema("orders")).thenReturn(null);
-        exporter.setConfig(config);
-        exporter.setUnloadFileUtil(mock(Data2StrTranslator.class));
-
-        Column[] result =
-                exporter.resolveSerializationTargetColumns(
-                        entryTable("orders"), "HR.orders", exportColumns("ID"));
-
-        assertThat(result).isNull();
-    }
-
-    @Test
-    @DisplayName("no unload-file translator wired up (not a dump run): nothing to serialize with")
-    void resolveSerializationTargetColumns_noTranslator_returnsNull() {
-        Column id = TestColumnFactory.createColumn("ID", "integer", null, null);
-        exporter.setConfig(dumpConfigWithTargetTable("orders", id));
-
-        Column[] result =
-                exporter.resolveSerializationTargetColumns(
-                        entryTable("orders"), "HR.orders", exportColumns("ID"));
-
-        assertThat(result).isNull();
-    }
-
-    @Test
-    @DisplayName(
-            "a record that cannot be serialized is left for the importer, and reported under its"
-                    + " table")
-    void serializeRecord_conversionFails_leavesRecordUnserialized() {
-        MigrationConfiguration config = mock(MigrationConfiguration.class);
-        when(config.getDBTransformHelper()).thenThrow(new IllegalStateException("no helper"));
-        FallbackRecordingExporter recording = new FallbackRecordingExporter();
-        recording.setConfig(config);
-        SourceEntryTableConfig orders = entryTable("orders");
-        orders.setOwner("HR");
-        List<SourceColumnConfig> columns = exportColumns("ID");
-        columns.get(0).setParent(orders);
-        Record first = new Record();
-        Record second = new Record();
-
-        assertThatCode(
-                        () -> {
-                            recording.serializeRecord(first, columns, new Column[1]);
-                            recording.serializeRecord(second, columns, new Column[1]);
-                        })
-                .doesNotThrowAnyException();
-
-        assertThat(first.getSerializedString()).isNull();
-        assertThat(second.getSerializedString()).isNull();
-        assertThat(recording.fallbackTables).containsExactly("HR.orders", "HR.orders");
-    }
-
-    @Test
-    @DisplayName("only the first serialization fallback of each table is logged")
-    void noteSerializationFallback_sameTableAgain_logsOnlyTheFirst() {
-        RuntimeException cause = new IllegalStateException("cannot format");
-
-        assertThat(exporter.noteSerializationFallback("HR.orders", cause)).isTrue();
-        assertThat(exporter.noteSerializationFallback("HR.orders", cause)).isFalse();
-        assertThat(exporter.noteSerializationFallback("HR.orders", cause)).isFalse();
-        assertThat(exporter.noteSerializationFallback("HR.items", cause)).isTrue();
-    }
-
-    private static MigrationConfiguration dumpConfigWithTargetTable(
-            String tableName, Column... columns) {
-        Table target = new Table();
-        target.setName(tableName);
-        target.setColumns(Arrays.asList(columns));
-        MigrationConfiguration config = mock(MigrationConfiguration.class);
-        when(config.isRecordSerializationEnabled()).thenReturn(true);
-        when(config.targetIsDBDump()).thenReturn(true);
-        when(config.getTargetTableSchema(tableName)).thenReturn(target);
-        return config;
-    }
-
     private static SourceEntryTableConfig entryTable(String targetName) {
         SourceEntryTableConfig stc = new SourceEntryTableConfig();
         stc.setName(targetName);
         stc.setTarget(targetName);
         return stc;
-    }
-
-    private static List<SourceColumnConfig> exportColumns(String... names) {
-        List<SourceColumnConfig> columns = new ArrayList<SourceColumnConfig>();
-        for (String name : names) {
-            SourceColumnConfig scc = new SourceColumnConfig();
-            scc.setName(name);
-            scc.setTarget(name);
-            columns.add(scc);
-        }
-        return columns;
     }
 
     // ---------------------------------------------------------------
@@ -585,17 +407,6 @@ class JDBCExporterTest {
                         "export loop did not stop after " + RUNAWAY_LIMIT + " executions");
             }
             return rowsPerExecution[Math.min(executedSql.size() - 1, rowsPerExecution.length - 1)];
-        }
-    }
-
-    /** Records which table each serialization fallback was reported under. */
-    private static final class FallbackRecordingExporter extends JDBCExporter {
-        final List<String> fallbackTables = new ArrayList<String>();
-
-        @Override
-        protected boolean noteSerializationFallback(String tableLabel, RuntimeException ex) {
-            fallbackTables.add(tableLabel);
-            return super.noteSerializationFallback(tableLabel, ex);
         }
     }
 }

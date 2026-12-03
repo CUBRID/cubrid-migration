@@ -479,7 +479,6 @@ public class Messages extends NLS {
     public static String ttParallelExportMinRowCount;
     public static String msgParallelExportMinRowCountOutOfRange;
     public static String msgParallelExportMinRowCountOverLimit;
-    public static String lblRecordSerializationEnabled;
     public static String lblPassword;
     public static String lblPort;
     public static String lblPublicKeyFile;
@@ -676,7 +675,6 @@ public class Messages extends NLS {
     public static String msgOpenReportNow;
     public static String msgParallelExport;
     public static String msgParallelExportOnlineTarget;
-    public static String msgRecordSerialization;
     public static String msgParsingCSVFiles;
     public static String msgSQLParameterSupport;
     public static String msgPkHAdatabaseAlert;

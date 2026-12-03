@@ -101,8 +101,6 @@ public class PerformanceSettingsDialog extends Dialog {
     /** The parallel export choice to bring back when implicit estimate is cleared again. */
     private boolean parallelExportSelectedBeforeImplicit;
 
-    private Button btnRecordSerializationEnabled;
-
     public PerformanceSettingsDialog(Shell parentShell, MigrationConfiguration config) {
         super(parentShell);
         this.config = config;
@@ -296,28 +294,6 @@ public class PerformanceSettingsDialog extends Dialog {
                     });
         }
 
-        if (supportsRecordSerialization()) {
-            Label lblRecordSerialization = new Label(container, SWT.NONE);
-            lblRecordSerialization.setLayoutData(new GridData(SWT.RIGHT, SWT.CENTER, false, false));
-
-            btnRecordSerializationEnabled = new Button(container, SWT.CHECK);
-            btnRecordSerializationEnabled.setSelection(config.isRecordSerializationEnabled());
-            btnRecordSerializationEnabled.setText(Messages.lblRecordSerializationEnabled);
-            btnRecordSerializationEnabled.addSelectionListener(
-                    new SelectionListener() {
-                        public void widgetSelected(SelectionEvent ex) {
-                            if (btnRecordSerializationEnabled.getSelection()) {
-                                UICommonTool.openInformationBox(
-                                        getShell(),
-                                        Messages.msgWarning,
-                                        Messages.msgRecordSerialization);
-                            }
-                        }
-
-                        public void widgetDefaultSelected(SelectionEvent ex) {}
-                    });
-        }
-
         return parent;
     }
 
@@ -419,18 +395,6 @@ public class PerformanceSettingsDialog extends Dialog {
         return config.sourceIsOnline();
     }
 
-    /**
-     * Serializing records to dump-file strings during export only makes sense - and is only safe -
-     * for the CUBRID unload/dump target: {@code JDBCExporter} reuses the same {@code
-     * Data2StrTranslator} the dump-file importer already builds, and binding a value to an online
-     * target still needs the original typed value, not a pre-joined string.
-     *
-     * @return true if this migration's target can use export-side record serialization
-     */
-    private boolean supportsRecordSerialization() {
-        return config.targetIsDBDump();
-    }
-
     private boolean isSupportPageQuery() {
         return config.sourceIsOnline()
                 && (config.getSourceDBType().getID() == DatabaseType.CUBRID.getID()
@@ -510,9 +474,6 @@ public class PerformanceSettingsDialog extends Dialog {
                 btnParallelExportEnabled.setEnabled(true);
                 parallelExportSelectedBeforeImplicit = false;
                 updateParallelExportFields();
-            }
-            if (btnRecordSerializationEnabled != null) {
-                btnRecordSerializationEnabled.setSelection(false);
             }
         }
         super.buttonPressed(buttonId);
@@ -659,9 +620,6 @@ public class PerformanceSettingsDialog extends Dialog {
             if (txtParallelExportMinRowCount.getSelection() != initialMinRowCountSelection) {
                 config.setParallelExportMinRowCount(txtParallelExportMinRowCount.getSelection());
             }
-        }
-        if (btnRecordSerializationEnabled != null) {
-            config.setRecordSerializationEnabled(btnRecordSerializationEnabled.getSelection());
         }
         super.okPressed();
     }
