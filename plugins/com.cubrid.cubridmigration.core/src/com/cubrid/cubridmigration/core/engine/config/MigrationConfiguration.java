@@ -1401,6 +1401,7 @@ public class MigrationConfiguration {
         Map<String, Table> tempTarTables = new TreeMap<String, Table>();
         List<Schema> schemas = srcCatalog.getSchemas();
         Map<String, Integer> allTablesCountMap = getTableNameCountsForTarget();
+        Map<String, String> xmlTableTargetNames = getXMLTableTargetNames(schemas);
         for (Schema sourceDBSchema : schemas) {
             String prefix = "";
             if (StringUtils.isNotBlank(sourceDBSchema.getName())) {
@@ -1415,13 +1416,21 @@ public class MigrationConfiguration {
                     setc.setName(srcTable.getName());
                     setc.setComment(srcTable.getComment());
                     setc.setTargetOwner(sourceDBSchema.getTargetSchemaName());
-                    setc.setChangeTableName(
-                            isChangeObjectName(allTablesCountMap, srcTable.getName()));
-                    setc.setTarget(
-                            getTargetName(
-                                    setc.isChangeTableName(),
-                                    StringUtils.lowerCase(srcTable.getOwner()),
-                                    srcTable.getName()));
+                    String xmlTargetName =
+                            xmlTableTargetNames.get(getXMLTableIdentity(sourceDBSchema, srcTable));
+                    if (xmlTargetName != null) {
+                        setc.setChangeTableName(
+                                !xmlTargetName.equalsIgnoreCase(srcTable.getName()));
+                        setc.setTarget(xmlTargetName);
+                    } else {
+                        setc.setChangeTableName(
+                                isChangeObjectName(allTablesCountMap, srcTable.getName()));
+                        setc.setTarget(
+                                getTargetName(
+                                        setc.isChangeTableName(),
+                                        StringUtils.lowerCase(srcTable.getOwner()),
+                                        srcTable.getName()));
+                    }
                     setc.setHasPK(srcTable.hasPK());
 
                     setc.setCreateNewTable(isReset);
@@ -1534,6 +1543,78 @@ public class MigrationConfiguration {
             }
         }
         return counts;
+    }
+
+    /** Build collision-free default names for tables in a multi-database XML dump. */
+    private Map<String, String> getXMLTableTargetNames(List<Schema> schemas) {
+        Map<String, String> targetNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (addUserSchema || !isMultiDatabaseXMLDump()) {
+            return targetNames;
+        }
+
+        Map<String, Integer> sourceNameCounts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (Schema schema : schemas) {
+            for (Table table : schema.getTables()) {
+                sourceNameCounts.merge(table.getName(), 1, Integer::sum);
+            }
+        }
+
+        Map<String, Integer> targetNameCounts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (Schema schema : schemas) {
+            for (Table table : schema.getTables()) {
+                String targetName = StringUtils.lowerCase(table.getName());
+                if (sourceNameCounts.get(table.getName()) > 1) {
+                    targetName = getXMLTableNameWithSchema(schema, table.getName());
+                }
+                targetNames.put(getXMLTableIdentity(schema, table), targetName);
+                targetNameCounts.merge(targetName, 1, Integer::sum);
+            }
+        }
+
+        // A prefixed duplicate can collide with an unrelated table whose original name already
+        // matches that prefix (for example DB1.shared and DB1.db1_shared).
+        for (Schema schema : schemas) {
+            for (Table table : schema.getTables()) {
+                String identity = getXMLTableIdentity(schema, table);
+                String targetName = targetNames.get(identity);
+                if (targetNameCounts.get(targetName) > 1) {
+                    targetNames.put(identity, getXMLTableNameWithSchema(schema, table.getName()));
+                }
+            }
+        }
+
+        targetNameCounts.clear();
+        for (String targetName : targetNames.values()) {
+            targetNameCounts.merge(targetName, 1, Integer::sum);
+        }
+
+        // Schema and table names can themselves combine into the same prefixed name. Add a
+        // stable numeric suffix to any remaining collision so every source table maps uniquely.
+        for (Schema schema : schemas) {
+            for (Table table : schema.getTables()) {
+                String identity = getXMLTableIdentity(schema, table);
+                String targetName = targetNames.get(identity);
+                if (targetNameCounts.get(targetName) > 1) {
+                    int suffix = 2;
+                    String uniqueName;
+                    do {
+                        uniqueName = targetName + "_" + suffix++;
+                    } while (targetNameCounts.containsKey(uniqueName));
+                    targetNameCounts.merge(targetName, -1, Integer::sum);
+                    targetNameCounts.put(uniqueName, 1);
+                    targetNames.put(identity, uniqueName);
+                }
+            }
+        }
+        return targetNames;
+    }
+
+    private String getXMLTableNameWithSchema(Schema schema, String tableName) {
+        return StringUtils.lowerCase(schema.getName() + "_" + tableName);
+    }
+
+    private String getXMLTableIdentity(Schema schema, Table table) {
+        return schema.getName() + "\u0000" + table.getName();
     }
 
     /**

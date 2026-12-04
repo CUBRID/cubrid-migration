@@ -1873,6 +1873,78 @@ class MigrationConfigurationTest {
         }
 
         @Test
+        @DisplayName(
+                "prefixed XML table name does not overwrite an existing table with the same name")
+        void xmlTableTargets_avoidCollidingWithExistingPrefixedTable() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.setSourceType(MigrationConfiguration.XML);
+            config.setDestTypeName("unload");
+            config.setAddUserSchema(false);
+
+            Catalog catalog = new Catalog();
+            catalog.setDatabaseType(DatabaseType.MYSQL);
+            addTableWithColumn(catalog, "DB1", "shared", "col_shared", "datetime");
+            addTableWithColumn(catalog, "DB1", "db1_shared", "col_existing", "text");
+            addTableWithColumn(catalog, "DB2", "shared", "col_db2", "datetime");
+            catalog.getSchemaByName("DB1").setTargetSchemaName("DB1");
+            catalog.getSchemaByName("DB2").setTargetSchemaName("DB2");
+
+            config.setSrcCatalog(catalog, true);
+
+            assertThat(config.getExpEntryTableCfg("DB1", "shared").getTarget())
+                    .isEqualTo("db1_shared");
+            assertThat(config.getExpEntryTableCfg("DB1", "db1_shared").getTarget())
+                    .isEqualTo("db1_db1_shared");
+            assertThat(config.getExpEntryTableCfg("DB2", "shared").getTarget())
+                    .isEqualTo("db2_shared");
+            assertThat(config.getTargetTableSchema())
+                    .extracting(
+                            Table::getOwner, Table::getName, t -> t.getColumns().get(0).getName())
+                    .containsExactlyInAnyOrder(
+                            tuple("DB1", "db1_shared", "col_shared"),
+                            tuple("DB1", "db1_db1_shared", "col_existing"),
+                            tuple("DB2", "db2_shared", "col_db2"));
+        }
+
+        @Test
+        @DisplayName(
+                "multi-level prefixed XML table collisions fall back to a unique numeric suffix")
+        void xmlTableTargets_appendNumericSuffixWhenPrefixedNamesStillCollide() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.setSourceType(MigrationConfiguration.XML);
+            config.setDestTypeName("unload");
+            config.setAddUserSchema(false);
+
+            Catalog catalog = new Catalog();
+            catalog.setDatabaseType(DatabaseType.MYSQL);
+            addTableWithColumn(catalog, "DB1", "shared", "col_shared", "datetime");
+            addTableWithColumn(catalog, "DB1", "db1_shared", "col_prefixed", "text");
+            addTableWithColumn(catalog, "DB1", "db1_db1_shared", "col_double", "datetime");
+            addTableWithColumn(catalog, "DB2", "shared", "col_db2", "text");
+            catalog.getSchemaByName("DB1").setTargetSchemaName("DB1");
+            catalog.getSchemaByName("DB2").setTargetSchemaName("DB2");
+
+            config.setSrcCatalog(catalog, true);
+
+            assertThat(config.getExpEntryTableCfg("DB1", "shared").getTarget())
+                    .isEqualTo("db1_shared");
+            assertThat(config.getExpEntryTableCfg("DB1", "db1_shared").getTarget())
+                    .isEqualTo("db1_db1_shared_2");
+            assertThat(config.getExpEntryTableCfg("DB1", "db1_db1_shared").getTarget())
+                    .isEqualTo("db1_db1_shared");
+            assertThat(config.getExpEntryTableCfg("DB2", "shared").getTarget())
+                    .isEqualTo("db2_shared");
+            assertThat(config.getTargetTableSchema())
+                    .extracting(
+                            Table::getOwner, Table::getName, t -> t.getColumns().get(0).getName())
+                    .containsExactlyInAnyOrder(
+                            tuple("DB1", "db1_shared", "col_shared"),
+                            tuple("DB1", "db1_db1_shared_2", "col_prefixed"),
+                            tuple("DB1", "db1_db1_shared", "col_double"),
+                            tuple("DB2", "db2_shared", "col_db2"));
+        }
+
+        @Test
         @DisplayName("a column lookup uses both its database and table identity")
         void columnLookup_usesItsSchemaAndTable() {
             MigrationConfiguration config = new MigrationConfiguration();
@@ -1921,20 +1993,32 @@ class MigrationConfigurationTest {
 
         private void addTableWithColumn(
                 Catalog catalog, String schemaName, String tableName, String dataType) {
-            Schema schema = new Schema();
-            schema.setName(schemaName);
+            addTableWithColumn(catalog, schemaName, tableName, "col3", dataType);
+        }
+
+        private void addTableWithColumn(
+                Catalog catalog,
+                String schemaName,
+                String tableName,
+                String columnName,
+                String dataType) {
+            Schema schema = catalog.getSchemaByName(schemaName);
+            if (schema == null) {
+                schema = new Schema();
+                schema.setName(schemaName);
+                catalog.addSchema(schema);
+            }
             Table table = new Table();
             table.setName(tableName);
             table.setOwner(schemaName);
             Column column = new Column(table);
-            column.setName("col3");
+            column.setName(columnName);
             column.setDataType(dataType);
             column.setShownDataType(dataType);
             column.setPrecision(64);
             column.setJdbcIDOfDataType("text".equals(dataType) ? Types.CLOB : Types.TIMESTAMP);
             table.addColumn(column);
             schema.addTable(table);
-            catalog.addSchema(schema);
         }
 
         @Test
