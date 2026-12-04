@@ -134,12 +134,14 @@ public class ParametersNodeHandler {
     }
 
     /**
-     * Reads the minimum row count of a script, which can be edited by hand. The settings dialog
-     * only holds 0..{@link MigrationConfiguration#MAX_PARALLEL_EXPORT_MIN_ROW_COUNT}, so a negative
-     * value is read as 0 (no minimum), a larger one as the maximum (no table reaches it, so nothing
-     * is split), and anything that is not a whole number falls back to {@link
-     * MigrationConfiguration#DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT}. Each of these is logged, since
-     * the settings dialog would have saved none of them.
+     * Reads the minimum row count of a script, which can be edited by hand. Any whole number that
+     * fits a long is kept as written, including one above what the settings dialog can show ({@link
+     * MigrationConfiguration#MAX_PARALLEL_EXPORT_MIN_ROW_COUNT}): the dialog and {@code
+     * ParametersNodeWriter} keep such a value too, and lowering it would split tables the script
+     * leaves whole. A negative value is read as 0 (no minimum), a number too large for a long as
+     * {@link Long#MAX_VALUE} (no table reaches either), and anything that is not a whole number
+     * falls back to {@link MigrationConfiguration#DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT}. Each of
+     * these three is logged.
      *
      * @param value the attribute value as written in the script
      * @return the minimum row count to use
@@ -159,8 +161,7 @@ public class ParametersNodeHandler {
         // Compared as a BigInteger, so a number too long for a long is still above the range
         // rather than "not a number".
         final BigInteger number = new BigInteger(text);
-        final BigInteger max =
-                BigInteger.valueOf(MigrationConfiguration.MAX_PARALLEL_EXPORT_MIN_ROW_COUNT);
+        final BigInteger max = BigInteger.valueOf(Long.MAX_VALUE);
         final BigInteger allowed = number.max(BigInteger.ZERO).min(max);
         if (allowed.compareTo(number) != 0) {
             LOG.warn(

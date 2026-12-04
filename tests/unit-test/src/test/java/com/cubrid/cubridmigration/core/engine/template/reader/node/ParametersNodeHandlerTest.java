@@ -112,26 +112,31 @@ class ParametersNodeHandlerTest {
     }
 
     @ParameterizedTest(name = "[{index}] parallel_export_min_row_count=\"{0}\" -> {1}")
-    @DisplayName("a script minimum row count is held to 0..2147483647 like the settings dialog")
+    @DisplayName("a script minimum row count is kept as written, only clamped to 0..Long.MAX_VALUE")
     @CsvSource({
         // Inside the range: read as written, sign and surrounding blanks allowed.
-        "1000000,       1000000",
-        "100,           100",
-        "+5000,         5000",
-        "' 100 ',       100",
+        "1000000,                1000000",
+        "100,                    100",
+        "+5000,                  5000",
+        "' 100 ',                100",
         // 0 is "no minimum", the same as 1: only an empty table stays below it.
-        "0,             0",
-        "2147483647,    2147483647",
+        "0,                      0",
+        "2147483647,             2147483647",
+        // Above what the settings dialog can show, but kept: the dialog and the writer keep it
+        // too, and lowering it would split a 3-billion-row table the script leaves whole.
+        "2147483648,             2147483648",
+        "3000000000,             3000000000",
+        "5000000000,             5000000000",
+        "9223372036854775807,    9223372036854775807",
         // Below the range: read as 0, including a number too long for a long.
-        "-1,            0",
-        "-99999999999999999999, 0",
-        // Above the range: read as the largest value the dialog holds, which no table reaches. A
-        // number too long for a long is still above the range, not "not a number".
-        "2147483648,    2147483647",
-        "3000000000,    2147483647",
-        "99999999999999999999, 2147483647",
+        "-1,                     0",
+        "-99999999999999999999,  0",
+        // Too long for a long: read as Long.MAX_VALUE, which no table reaches either. Still a
+        // number above the range, not "not a number".
+        "9223372036854775808,    9223372036854775807",
+        "99999999999999999999,   9223372036854775807",
     })
-    void parse_scriptMinRowCount_isReadWithinTheRange(String scriptValue, long expected) {
+    void parse_scriptMinRowCount_isKeptWithinLongRange(String scriptValue, long expected) {
         AttributesImpl attributes = requiredParameters();
         attributes.addAttribute("", "", ATTR_PARALLEL_EXPORT_MIN_ROW_COUNT, "CDATA", scriptValue);
         MigrationConfiguration config = new MigrationConfiguration();

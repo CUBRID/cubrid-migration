@@ -308,7 +308,8 @@ public class MigrationConfiguration {
 
     /**
      * Largest minimum row count the settings dialog can hold. A table is never that large in
-     * practice, so a threshold at this value leaves every table unsplit.
+     * practice, so a threshold at this value leaves every table unsplit. A script may carry a
+     * larger value; it is read and saved as it is (see {@code ParametersNodeHandler}).
      */
     public static final long MAX_PARALLEL_EXPORT_MIN_ROW_COUNT = Integer.MAX_VALUE;
 
