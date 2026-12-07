@@ -181,7 +181,6 @@ public class JDBCExporter extends MigrationExporter {
         try {
             final DBExportHelper srcDBExportHelper = getSrcDBExportHelper();
             for (int ci = 1; ci <= expCols.size(); ci++) {
-                SourceColumnConfig cc = expCols.get(ci - 1);
                 sCol = sCols[ci - 1];
                 Object value = srcDBExportHelper.getJdbcObject(rs, sCol);
 
