@@ -471,6 +471,14 @@ public class Messages extends NLS {
     public static String lblOutputFileDirQuestion;
     public static String lblOutputFilePrefix;
     public static String lblOverview;
+    public static String lblParallelExportEnabled;
+    public static String lblParallelExportDefaultDegree;
+    public static String ttParallelExportDefaultDegree;
+    public static String msgParallelExportDegreeOutOfRange;
+    public static String lblParallelExportMinRowCount;
+    public static String ttParallelExportMinRowCount;
+    public static String msgParallelExportMinRowCountOutOfRange;
+    public static String msgParallelExportMinRowCountOverLimit;
     public static String lblPassword;
     public static String lblPort;
     public static String lblPublicKeyFile;
@@ -647,6 +655,7 @@ public class Messages extends NLS {
     public static String msgFile;
     public static String msgGrantSchema;
     public static String msgImplicitEstimate;
+    public static String msgImplicitEstimateDisablesSplit;
     public static String msgInformation;
     public static String msgInputJDBCURL;
     public static String msgInvalidJdbcJar;
@@ -664,6 +673,8 @@ public class Messages extends NLS {
     public static String msgNote;
     public static String msgOOMWarning;
     public static String msgOpenReportNow;
+    public static String msgParallelExport;
+    public static String msgParallelExportOnlineTarget;
     public static String msgParsingCSVFiles;
     public static String msgSQLParameterSupport;
     public static String msgPkHAdatabaseAlert;
