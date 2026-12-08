@@ -64,5 +64,7 @@ public interface IRunnableExecutor extends ICanInterrupt, ICanDispose {
      *
      * @param key the same key the executor would have resolved for that producer
      */
-    default void releaseKey(Object key) {}
+    default void releaseKey(Object key) {
+        // no-op: only keyed executors have a queue to release
+    }
 }
