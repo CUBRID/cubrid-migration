@@ -36,7 +36,6 @@ import com.cubrid.cubridmigration.core.dbobject.Column;
 import com.cubrid.cubridmigration.core.dbobject.PK;
 import com.cubrid.cubridmigration.core.dbobject.Record;
 import com.cubrid.cubridmigration.core.dbobject.Table;
-import com.cubrid.cubridmigration.core.dbtype.DatabaseType;
 import com.cubrid.cubridmigration.core.engine.JDBCConManager;
 import com.cubrid.cubridmigration.core.engine.MigrationStatusManager;
 import com.cubrid.cubridmigration.core.engine.RecordExportedListener;
@@ -50,14 +49,17 @@ import com.cubrid.cubridmigration.core.engine.exception.NormalMigrationException
 import com.cubrid.cubridmigration.core.engine.exporter.MigrationExporter;
 import com.cubrid.cubridmigration.core.export.DBExportHelper;
 
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -77,7 +79,7 @@ public class JDBCExporter extends MigrationExporter {
      */
     protected static class JDBCObjContainer {
         private Connection conn = null;
-        private PreparedStatement stmt = null; // NOPMD
+        private Statement stmt = null; // NOPMD
         private ResultSet rs = null; // NOPMD
 
         public Connection getConn() {
@@ -88,11 +90,11 @@ public class JDBCExporter extends MigrationExporter {
             this.conn = conn;
         }
 
-        public PreparedStatement getStmt() {
+        public Statement getStmt() {
             return stmt;
         }
 
-        public void setStmt(PreparedStatement stmt) {
+        public void setStmt(Statement stmt) {
             this.stmt = stmt;
         }
 
@@ -132,21 +134,54 @@ public class JDBCExporter extends MigrationExporter {
     }
 
     /**
+     * Resolves each export column's {@link Column} once per table instead of once per row. {@code
+     * st.getColumnByName(...)} is a linear, case-insensitive scan over all of the table's columns
+     * ({@link com.cubrid.cubridmigration.core.dbobject.TableOrView#getColumnByName(String)}), so
+     * for a wide table (hundreds of columns) doing this per row/per column is the dominant cost of
+     * {@link #createNewRecord}. The column list a table exports never changes mid-export, so the
+     * resolved array can be computed once and reused for every row/page.
+     *
+     * @param st source table
+     * @param expCols source table's export columns, in the same order the caller will iterate them
+     * @return one resolved {@link Column} per {@code expCols} entry, same order/index
+     */
+    protected Column[] resolveSourceColumns(Table st, List<SourceColumnConfig> expCols) {
+        Column[] cols = new Column[expCols.size()];
+        for (int i = 0; i < expCols.size(); i++) {
+            cols[i] = st.getColumnByName(expCols.get(i).getName());
+        }
+        // This should log exactly once per table export (never once per row/page) - if it shows
+        // up more than once for the same table in one run, the column cache isn't actually being
+        // reused and something upstream is calling this per row again.
+        LOG.debug(
+                "[DEBUG-COLCACHE] resolveSourceColumns() for "
+                        + st.getOwner()
+                        + "."
+                        + st.getName()
+                        + ": resolved "
+                        + cols.length
+                        + " column(s) once for this export.");
+        return cols;
+    }
+
+    /**
      * Create a new record with target table columns configurations and source values
      *
      * @param st source table
      * @param expCols source table's export columns
+     * @param sCols {@code expCols[i]}'s resolved {@link Column}, from {@link #resolveSourceColumns}
+     *     - same order/index as {@code expCols}
      * @param rs result set
      * @return new record object
      */
-    protected Record createNewRecord(Table st, List<SourceColumnConfig> expCols, ResultSet rs) {
+    protected Record createNewRecord(
+            Table st, List<SourceColumnConfig> expCols, Column[] sCols, ResultSet rs) {
         Column sCol = null;
         Record record = new Record();
         try {
             final DBExportHelper srcDBExportHelper = getSrcDBExportHelper();
             for (int ci = 1; ci <= expCols.size(); ci++) {
-                SourceColumnConfig cc = expCols.get(ci - 1);
-                sCol = st.getColumnByName(cc.getName());
+                sCol = sCols[ci - 1];
                 Object value = srcDBExportHelper.getJdbcObject(rs, sCol);
 
                 if (value instanceof LobMigrationErrorEvent) {
@@ -230,6 +265,26 @@ public class JDBCExporter extends MigrationExporter {
      */
     public void exportTableRecords(
             SourceTableConfig stc, RecordExportedListener newRecordProcessor) {
+        exportTableRecords(stc, null, newRecordProcessor);
+    }
+
+    /**
+     * Export source data records, restricted to an extra caller-supplied predicate. Used by {@code
+     * TableRecordRangeExportTask} to read only one {@code TableSplitPlanner} range instead of the
+     * whole table; ordinary (unsplit) exports go through {@link
+     * #exportTableRecords(SourceTableConfig, RecordExportedListener)}, which delegates here with
+     * {@code extraCondition == null}, so this is the only copy of the export loop.
+     *
+     * @param stc source table configuration
+     * @param extraCondition a standalone boolean SQL predicate (e.g. from {@code
+     *     TableSplitPlanner#buildRangeCondition}) to AND onto the table's existing condition, or
+     *     {@code null}/blank for no extra restriction
+     * @param newRecordProcessor to process new records
+     */
+    public void exportTableRecords(
+            SourceTableConfig stc,
+            String extraCondition,
+            RecordExportedListener newRecordProcessor) {
         // Start normal exporting.
         if (LOG.isDebugEnabled()) {
             LOG.debug("[IN]exportTableRecordsByPaging()");
@@ -253,9 +308,14 @@ public class JDBCExporter extends MigrationExporter {
             newRecordProcessor.startExportTable(stc.getName());
             List<Record> records = new ArrayList<Record>();
             List<SourceColumnConfig> expColConfs = stc.getColumnConfigList();
+            Column[] sCols = resolveSourceColumns(sTable, expColConfs);
             long totalExported = 0L;
             long intPageCount = config.getPageFetchCount();
-            String sql = expHelper.getSelectSQL(stc, config);
+            String sql = combineCondition(expHelper.getSelectSQL(stc, config), extraCondition);
+            // Custom SQL tables are never paginated (DBExportHelper#getPagedSelectSQL returns their
+            // SQL as-is), so they are read in one execution just like a dialect without paging.
+            final boolean paged =
+                    expHelper.isPagingSupported() && !(stc instanceof SourceSQLTableConfig);
             while (true) {
                 if (interrupted) {
                     return;
@@ -277,9 +337,17 @@ public class JDBCExporter extends MigrationExporter {
                                 stc,
                                 sTable,
                                 expColConfs,
+                                sCols,
                                 records,
                                 newRecordProcessor);
                 totalExported = totalExported + recordCountOfQuery;
+                // Without paging, one execution already returned every row the query matches, so
+                // there is no "next page": re-running the same SQL would re-read (and re-import)
+                // the same rows. This must not depend on comparing against the whole table's row
+                // count - a TableSplitPlanner range only ever returns its own, smaller subset.
+                if (!paged) {
+                    break;
+                }
                 // Stop fetching condition: no result;less then fetching count;great then total
                 // count
                 if (isLatestPage(sTable, totalExported, recordCountOfQuery)) {
@@ -340,6 +408,8 @@ public class JDBCExporter extends MigrationExporter {
      * @param stc SourceTableConfig
      * @param sTable Source Table
      * @param expColConfs List<SourceColumnConfig> of Source Table
+     * @param sCols {@code expColConfs[i]}'s resolved {@link Column}, from {@link
+     *     #resolveSourceColumns} - same order/index as {@code expColConfs}
      * @param records data cache
      * @param newRecsHandler processor
      * @return how many records were handled.
@@ -350,6 +420,7 @@ public class JDBCExporter extends MigrationExporter {
             SourceTableConfig stc,
             Table sTable,
             List<SourceColumnConfig> expColConfs,
+            Column[] sCols,
             List<Record> records,
             RecordExportedListener newRecsHandler) {
         JDBCObjContainer joc = new JDBCObjContainer();
@@ -366,7 +437,7 @@ public class JDBCExporter extends MigrationExporter {
                     return totalExported;
                 }
                 totalExported++;
-                Record record = createNewRecord(sTable, expColConfs, joc.getRs());
+                Record record = createNewRecord(sTable, expColConfs, sCols, joc.getRs());
                 if (record == null) {
                     continue;
                 }
@@ -394,6 +465,15 @@ public class JDBCExporter extends MigrationExporter {
     /**
      * Get result set with retry.
      *
+     * <p>A {@code null}/empty {@code params} uses a plain {@link Statement} instead of an unbound
+     * {@link PreparedStatement}: the CUBRID JDBC driver's {@code CUBRIDPreparedStatement
+     * #executeQuery()} can throw "The query is not applicable to the executeQuery()" for a
+     * PreparedStatement that was never given any {@code setXxx(...)} call, even though the same
+     * literal-only SELECT runs fine as a plain {@code Statement} (see {@code
+     * CUBRIDJDBCExporter#initExportingStatus}, which already does this for its MIN/MAX/COUNT
+     * query). Every caller of this method builds the query's literals directly into {@code sql}
+     * rather than binding them, so {@code params} is {@code null} far more often than not.
+     *
      * @param sql to be executed.
      * @param params parameters to be set to execute SQL
      * @param joc to return result set and statement.
@@ -402,29 +482,47 @@ public class JDBCExporter extends MigrationExporter {
         if (joc.getConn() == null) {
             throw new IllegalArgumentException("Connection can't be NULL.");
         }
+        boolean hasParams = params != null && params.length > 0;
         // Reset objects.
         joc.setStmt(null);
         joc.setRs(null);
-        PreparedStatement stmt = null; // NOPMD
+        Statement stmt = null; // NOPMD
         ResultSet rs = null; // NOPMD
         int retryCount = 0;
         while (true) {
             try {
-                stmt =
-                        joc.getConn()
-                                .prepareStatement(
-                                        sql,
-                                        ResultSet.TYPE_FORWARD_ONLY,
-                                        ResultSet.CONCUR_READ_ONLY); // NOPMD
-                getSrcDBExportHelper().configStatement(stmt);
-                if (params != null && params.length > 0) {
+                if (hasParams) {
+                    // Kept in stmt from the moment it exists, so the catch below closes it even
+                    // if configuring, binding or executing it throws.
+                    PreparedStatement pstmt =
+                            joc.getConn()
+                                    .prepareStatement(
+                                            sql,
+                                            ResultSet.TYPE_FORWARD_ONLY,
+                                            ResultSet.CONCUR_READ_ONLY); // NOPMD
+                    stmt = pstmt;
+                    getSrcDBExportHelper().configStatement(pstmt);
                     for (int i = 0; i < params.length; i++) {
-                        stmt.setObject(i + 1, params[i]);
+                        pstmt.setObject(i + 1, params[i]);
                     }
+                    rs = pstmt.executeQuery(); // NOPMD
+                } else {
+                    stmt =
+                            joc.getConn()
+                                    .createStatement(
+                                            ResultSet.TYPE_FORWARD_ONLY,
+                                            ResultSet.CONCUR_READ_ONLY); // NOPMD
+                    getSrcDBExportHelper().configStatement(stmt);
+                    rs = stmt.executeQuery(sql); // NOPMD
                 }
-                rs = stmt.executeQuery(); // NOPMD
                 break;
             } catch (Exception ex) {
+                LOG.error(
+                        "[DEBUG-FETCHSIZE] getResultSet() attempt "
+                                + (retryCount + 1)
+                                + " failed for sql: "
+                                + sql,
+                        ex);
                 // Release statement and result set.
                 Closer.close(rs);
                 Closer.close(stmt);
@@ -451,6 +549,23 @@ public class JDBCExporter extends MigrationExporter {
         return config.getSourceDBType().getExportHelper();
     }
 
+    /**
+     * ANDs {@code extraCondition} onto {@code sql}, which may or may not already have a WHERE
+     * clause (added by {@code DBExportHelper#getSelectSQL} from the table's own condition).
+     *
+     * @param sql a SELECT statement, with or without a WHERE clause
+     * @param extraCondition a standalone boolean predicate, or {@code null}/blank for none
+     * @return {@code sql} unchanged if {@code extraCondition} is blank, otherwise {@code sql} with
+     *     {@code extraCondition} ANDed (or WHEREd) on
+     */
+    protected String combineCondition(String sql, String extraCondition) {
+        if (StringUtils.isBlank(extraCondition)) {
+            return sql;
+        }
+        String keyword = sql.toUpperCase(Locale.US).contains(" WHERE ") ? " AND " : " WHERE ";
+        return sql + keyword + "(" + extraCondition + ")";
+    }
+
     public void setConnManager(JDBCConManager connManager) {
         this.connManager = connManager;
     }
@@ -460,20 +575,17 @@ public class JDBCExporter extends MigrationExporter {
     }
 
     /**
-     * @param sTable
-     * @param exportedRecords
-     * @param recordCountOfCurrentPage
-     * @return
+     * Whether the page just read was the last one. Only called for an export that really is paged
+     * (see {@link DBExportHelper#isPagingSupported()}); an unpaged export reads everything in one
+     * execution and never reaches this check.
+     *
+     * @param sTable source table
+     * @param exportedRecords how many records this export has read so far
+     * @param recordCountOfCurrentPage how many records the page just read returned
+     * @return true if there is no further page to read
      */
     protected boolean isLatestPage(
             Table sTable, long exportedRecords, long recordCountOfCurrentPage) {
-        int sourceDBTypeID = config.getSourceDBType().getID();
-        if (config.isImplicitEstimate()
-                && (sourceDBTypeID == DatabaseType.ORACLE.getID()
-                        || sourceDBTypeID == DatabaseType.MYSQL.getID())) {
-            return true;
-        }
-
         return recordCountOfCurrentPage == 0
                 || recordCountOfCurrentPage < config.getPageFetchCount()
                 || (!config.isImplicitEstimate() && exportedRecords >= sTable.getTableRowCount());

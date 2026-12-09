@@ -31,6 +31,7 @@
 package com.cubrid.cubridmigration.core.engine.task;
 
 import com.cubrid.cubridmigration.core.engine.MigrationContext;
+import com.cubrid.cubridmigration.core.engine.task.imp.RecordImportTask;
 
 /**
  * ImportDataTaskDecorator is responses for record task count.
@@ -38,7 +39,7 @@ import com.cubrid.cubridmigration.core.engine.MigrationContext;
  * @author Kevin Cao
  * @version 1.0 - 2011-8-5 created by Kevin Cao
  */
-public class ImportDataTaskDecorator extends ImportTask {
+public class ImportDataTaskDecorator extends ImportTask implements ITableKeyedTask {
 
     private final ImportTask task;
     private final MigrationContext mrManager;
@@ -58,5 +59,16 @@ public class ImportDataTaskDecorator extends ImportTask {
         } finally {
             mrManager.getStatusMgr().increaseFinishedImportTaskCount();
         }
+    }
+
+    /**
+     * Delegates to the wrapped task so that, when it is a table-keyed {@link RecordImportTask} (a
+     * range of a split table), every export range feeding the same table shares one import queue
+     * instead of each claiming its own - see {@link ITableKeyedTask}. Any other task, or a task of
+     * a table that is not split, returns {@code null} and keeps the per-thread queue.
+     */
+    @Override
+    public String getTableKey() {
+        return (task instanceof ITableKeyedTask) ? ((ITableKeyedTask) task).getTableKey() : null;
     }
 }

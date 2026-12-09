@@ -275,6 +275,46 @@ public class MigrationConfiguration {
     private final Map<String, String> otherParams = new HashMap<String, String>();
 
     private int pageFetchCount = 1000;
+
+    // When one range would hold more than this share of a table's rows, TableSplitPlanner treats
+    // the range split as too skewed to be worth it (the export could then be at most 1 / 0.75,
+    // about 1.33 times faster). 0.75 gives the same verdicts as the former max/ideal ratio limit
+    // of 3.0 at the default degree of 4. See TableSplitPlanner#validateSkew.
+    private double parallelExportMaxRangeShare = 0.75;
+
+    // Global switch for parallel range export. These three global knobs are the only control
+    // surface; there is no per-table setting - see MigrationTasksScheduler#scheduleTableExport.
+    private boolean parallelExportEnabled = false;
+
+    // Degree of parallelism used for every table that qualifies (see
+    // parallelExportMinRowCount) when parallelExportEnabled is true.
+    private int parallelExportDefaultDegree = DEFAULT_PARALLEL_EXPORT_DEGREE;
+
+    /** Number of ranges a split table is exported in unless the user picks another. */
+    public static final int DEFAULT_PARALLEL_EXPORT_DEGREE = 4;
+
+    /** Smallest number of ranges a split table is exported in. */
+    public static final int MIN_PARALLEL_EXPORT_DEGREE = 2;
+
+    /** Largest number of ranges a split table is exported in. */
+    public static final int MAX_PARALLEL_EXPORT_DEGREE = 64;
+
+    // A table's own row count (Table#getTableRowCount, already fetched with its metadata - no
+    // extra query) must be at least this many rows before parallel export is even attempted;
+    // below this, TableSplitPlanner#plan's connection + MIN/MAX/COUNT round trip would cost more
+    // than it could ever save.
+    private long parallelExportMinRowCount = DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT;
+
+    /** Row count from which a table is split unless the user picks another. */
+    public static final long DEFAULT_PARALLEL_EXPORT_MIN_ROW_COUNT = 1_000_000L;
+
+    /**
+     * Largest minimum row count the settings dialog can hold. A table is never that large in
+     * practice, so a threshold at this value leaves every table unsplit. A script may carry a
+     * larger value; it is read and saved as it is (see {@code ParametersNodeHandler}).
+     */
+    public static final long MAX_PARALLEL_EXPORT_MIN_ROW_COUNT = Integer.MAX_VALUE;
+
     private int reportLevel = RPT_LEVEL_INFO;
 
     private boolean implicitEstimate = false;
@@ -3657,6 +3697,22 @@ public class MigrationConfiguration {
         return pageFetchCount;
     }
 
+    public double getParallelExportMaxRangeShare() {
+        return parallelExportMaxRangeShare;
+    }
+
+    public boolean isParallelExportEnabled() {
+        return parallelExportEnabled;
+    }
+
+    public int getParallelExportDefaultDegree() {
+        return parallelExportDefaultDegree;
+    }
+
+    public long getParallelExportMinRowCount() {
+        return parallelExportMinRowCount;
+    }
+
     public int getReportLevel() {
         return reportLevel;
     }
@@ -5495,6 +5551,38 @@ public class MigrationConfiguration {
 
     public void setPageFetchCount(int pageFetchCount) {
         this.pageFetchCount = pageFetchCount;
+    }
+
+    public void setParallelExportMaxRangeShare(double parallelExportMaxRangeShare) {
+        this.parallelExportMaxRangeShare = parallelExportMaxRangeShare;
+    }
+
+    public void setParallelExportEnabled(boolean parallelExportEnabled) {
+        this.parallelExportEnabled = parallelExportEnabled;
+    }
+
+    /**
+     * @param parallelExportDefaultDegree number of ranges a split table is exported in; a value
+     *     outside {@link #MIN_PARALLEL_EXPORT_DEGREE}..{@link #MAX_PARALLEL_EXPORT_DEGREE} is moved
+     *     to the nearest end (see {@link #clampParallelExportDegree})
+     */
+    public void setParallelExportDefaultDegree(int parallelExportDefaultDegree) {
+        this.parallelExportDefaultDegree = clampParallelExportDegree(parallelExportDefaultDegree);
+    }
+
+    /**
+     * Moves a parallel export degree into {@link #MIN_PARALLEL_EXPORT_DEGREE}..{@link
+     * #MAX_PARALLEL_EXPORT_DEGREE}: anything below becomes the minimum, anything above the maximum.
+     *
+     * @param degree requested degree
+     * @return the degree within the allowed range
+     */
+    public static int clampParallelExportDegree(int degree) {
+        return Math.max(MIN_PARALLEL_EXPORT_DEGREE, Math.min(degree, MAX_PARALLEL_EXPORT_DEGREE));
+    }
+
+    public void setParallelExportMinRowCount(long parallelExportMinRowCount) {
+        this.parallelExportMinRowCount = parallelExportMinRowCount;
     }
 
     public void setReportLevel(int reportLevel) {

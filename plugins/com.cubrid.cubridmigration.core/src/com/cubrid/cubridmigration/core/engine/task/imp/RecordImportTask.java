@@ -32,6 +32,7 @@ package com.cubrid.cubridmigration.core.engine.task.imp;
 
 import com.cubrid.cubridmigration.core.dbobject.Record;
 import com.cubrid.cubridmigration.core.engine.config.SourceTableConfig;
+import com.cubrid.cubridmigration.core.engine.task.ITableKeyedTask;
 import com.cubrid.cubridmigration.core.engine.task.ImportTask;
 
 import java.util.ArrayList;
@@ -43,18 +44,48 @@ import java.util.List;
  * @author Kevin Cao
  * @version 1.0 - 2011-8-5 created by Kevin Cao
  */
-public class RecordImportTask extends ImportTask {
+public class RecordImportTask extends ImportTask implements ITableKeyedTask {
 
     private final SourceTableConfig table;
     private final List<Record> records;
+    private final boolean tableKeyed;
 
+    /**
+     * A task for a table exported by one thread: it keeps the executor's per-export-thread queue.
+     *
+     * @param table the table the records belong to
+     * @param records the records to import
+     */
     public RecordImportTask(SourceTableConfig table, List<Record> records) {
+        this(table, records, false);
+    }
+
+    /**
+     * @param table the table the records belong to
+     * @param records the records to import
+     * @param tableKeyed true for a range of a split table, so every range of the table shares one
+     *     import queue (see {@link ITableKeyedTask}); the range export that passes true must also
+     *     release that queue once the table's last range is done
+     */
+    public RecordImportTask(SourceTableConfig table, List<Record> records, boolean tableKeyed) {
         this.table = table;
         this.records = new ArrayList<Record>(records);
+        this.tableKeyed = tableKeyed;
     }
 
     /** Execute import operation */
     protected void executeImport() {
         importer.importRecords(table, records);
+    }
+
+    /**
+     * Only split tables share one queue across their range threads; any other table keeps the
+     * original per-export-thread queue, and with it the bound of one queue per export thread.
+     *
+     * @return the table key for a range of a split table, otherwise {@code null}
+     */
+    @Override
+    public String getTableKey() {
+        return tableKeyed ? ITableKeyedTask.tableKey(table.getOwner(), table.getName()) : null;
     }
 }

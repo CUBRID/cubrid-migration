@@ -30,8 +30,11 @@
  */
 package com.cubrid.cubridmigration.core.engine.scheduler;
 
+import com.cubrid.common.log.LogUtil;
 import com.cubrid.cubridmigration.core.common.PathUtils;
 import com.cubrid.cubridmigration.core.dbobject.Schema;
+import com.cubrid.cubridmigration.core.dbobject.Table;
+import com.cubrid.cubridmigration.core.dbtype.DatabaseType;
 import com.cubrid.cubridmigration.core.engine.MigrationContext;
 import com.cubrid.cubridmigration.core.engine.ThreadUtils;
 import com.cubrid.cubridmigration.core.engine.UserDefinedDataHandlerManager;
@@ -50,10 +53,16 @@ import com.cubrid.cubridmigration.core.engine.config.SourceViewConfig;
 import com.cubrid.cubridmigration.core.engine.exception.BreakMigrationException;
 import com.cubrid.cubridmigration.core.engine.task.IMigrationTask;
 import com.cubrid.cubridmigration.core.engine.task.MigrationTaskFactory;
+import com.cubrid.cubridmigration.core.export.TableSplitPlanner;
+import com.cubrid.cubridmigration.core.export.TableSplitPlanner.ParallelExportPlan;
+import com.cubrid.cubridmigration.core.export.TableSplitPlanner.SplitRange;
 
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
 
 import java.io.File;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
@@ -68,6 +77,8 @@ import java.util.Map;
  * @version 1.0 - 2011-8-30 created by Kevin Cao
  */
 public class MigrationTasksScheduler {
+
+    private static final Logger LOG = LogUtil.getLogger(MigrationTasksScheduler.class);
 
     private final int USERSCHEMA_VERSION = 112;
 
@@ -455,17 +466,27 @@ public class MigrationTasksScheduler {
             return;
         }
         if (config.sourceIsOnline()) {
+            if (config.isParallelExportEnabled() && config.isImplicitEstimate()) {
+                // Said once here; scheduleTableExport() then exports every table unsplit.
+                LOG.info(
+                        "[INFO-SPLIT] Parallel export is turned off because implicit estimate is"
+                                + " on: splitting needs counted row counts, which implicit"
+                                + " estimate skips.");
+            }
             // schedule exporting tasks
             for (SourceTableConfig table : entryTables) {
                 if (!table.isMigrateData()) {
                     continue;
                 }
-                executeTask2(taskFactory.createExportTableRecordsTask(table));
+                scheduleTableExport(config, (SourceEntryTableConfig) table);
             }
             for (SourceTableConfig table : sqlTables) {
                 if (!table.isMigrateData()) {
                     continue;
                 }
+                // Custom SQL source tables can't be safely restricted to a range predicate
+                // (DBExportHelper explicitly refuses to paginate them), so they always run as a
+                // single unsplit task regardless of any parallel-export setting.
                 executeTask2(taskFactory.createExportTableRecordsTask(table));
             }
         } else if (config.sourceIsXMLDump()) {
@@ -476,6 +497,223 @@ public class MigrationTasksScheduler {
             }
         }
         await();
+    }
+
+    /**
+     * Schedules one table's export as either a single unsplit task (the default, and the fallback
+     * whenever parallel export isn't usable for this table) or, when parallel export qualifies, as
+     * N parallel range tasks.
+     *
+     * <p>Driven entirely by the three global {@code MigrationConfiguration} knobs - there is no
+     * per-table setting - so every table is judged the same way: {@link
+     * MigrationConfiguration#isParallelExportEnabled()} must be on and {@link
+     * MigrationConfiguration#isImplicitEstimate()} off (see below), the table must have no
+     * condition of its own (see the comment below), and the table's own row count (already-fetched
+     * metadata, no extra query) must meet {@link
+     * MigrationConfiguration#getParallelExportMinRowCount()} - this is checked *before* touching a
+     * connection, so tables that don't qualify never pay for {@code TableSplitPlanner#plan}'s
+     * MIN/MAX + COUNT round trip.
+     *
+     * @param config migration configuration
+     * @param table the table to schedule; must be a {@code SourceEntryTableConfig} (custom SQL
+     *     tables never reach this method - see {@link #createRecords()})
+     */
+    private void scheduleTableExport(MigrationConfiguration config, SourceEntryTableConfig table) {
+        // Implicit estimate skips counting rows (every count stays 0), and the split threshold
+        // below is a counted row count, so parallel export is turned off with it - explicitly, so
+        // that a minimum row count of 0 does not split every table either. The settings dialog
+        // greys the option out the same way; this also covers scripts and the console.
+        if (!config.isParallelExportEnabled() || config.isImplicitEstimate()) {
+            executeTask2(taskFactory.createExportTableRecordsTask(table));
+            return;
+        }
+
+        // A table condition is free text typed by the user, and each range's predicate has to be
+        // ANDed onto it. That is only correct when the condition is a plain predicate: a top-level
+        // OR would be mis-grouped (every range then re-reads the rows matching its left side), and
+        // a trailing clause (ORDER BY, GROUP BY, LIMIT, ...) cannot take an AND at all. Telling the
+        // two apart reliably is not possible, so tables with a condition are simply not split.
+        if (StringUtils.isNotBlank(table.getCondition())) {
+            LOG.debug(
+                    "[DEBUG-SPLIT] Parallel export skipped for "
+                            + table.getOwner()
+                            + "."
+                            + table.getName()
+                            + ": the table has a condition.");
+            executeTask2(taskFactory.createExportTableRecordsTask(table));
+            return;
+        }
+
+        Table srcTable = config.getSrcTableSchema(table.getOwner(), table.getName());
+        if (srcTable == null
+                || srcTable.getTableRowCount() < config.getParallelExportMinRowCount()) {
+            LOG.debug(
+                    "[DEBUG-SPLIT] Parallel export skipped for "
+                            + table.getOwner()
+                            + "."
+                            + table.getName()
+                            + ": row count "
+                            + (srcTable == null
+                                    ? "unknown (table metadata not found)"
+                                    : srcTable.getTableRowCount())
+                            + " below configured minimum "
+                            + config.getParallelExportMinRowCount()
+                            + ".");
+            executeTask2(taskFactory.createExportTableRecordsTask(table));
+            return;
+        }
+
+        // CUBRID's "resume from target's max ID" incremental mode (CUBRIDJDBCExporter#
+        // isStartFromTargetMax) seeds its single starting bound from the target table, not from
+        // this table's own MIN(splitColumn) - TableSplitPlanner#calculateRanges always covers the
+        // source from its first row (the first range has no lower bound), so range-splitting it
+        // would re-cover already-migrated rows.
+        // Excluded here rather than in TableSplitPlanner, which stays database/config-agnostic.
+        if (config.getSourceDBType().getID() == DatabaseType.CUBRID.getID()
+                && !table.isCreateNewTable()
+                && !table.isReplace()
+                && table.isStartFromTargetMax()) {
+            LOG.debug(
+                    "[DEBUG-SPLIT] Parallel export skipped for "
+                            + table.getOwner()
+                            + "."
+                            + table.getName()
+                            + ": incremental resume (start from target max) is not compatible"
+                            + " with range splitting.");
+            executeTask2(taskFactory.createExportTableRecordsTask(table));
+            return;
+        }
+
+        ParallelExportPlan plan =
+                planParallelExport(
+                        config, table, srcTable, config.getParallelExportDefaultDegree());
+        if (plan == null || !plan.isParallelizable()) {
+            if (plan != null) {
+                LOG.debug(
+                        "[DEBUG-SPLIT] Parallel export disabled for "
+                                + table.getOwner()
+                                + "."
+                                + table.getName()
+                                + ": "
+                                + plan.getDisabledReason());
+            }
+            executeTask2(taskFactory.createExportTableRecordsTask(table));
+            return;
+        }
+
+        List<SplitRange> ranges = plan.getRanges();
+        LOG.info(
+                "[DEBUG-SPLIT] Parallel export ENABLED for "
+                        + table.getOwner()
+                        + "."
+                        + table.getName()
+                        + ": splitColumn="
+                        + plan.getSplitColumn().getName()
+                        + " (basis="
+                        + plan.getSplitBasis().getDescription()
+                        + "), ranges="
+                        + ranges.size()
+                        + ", largestRangeShare="
+                        + plan.getSkewResult().getLargestRangeShare()
+                        + ", rangeCounts="
+                        + plan.getSkewResult().getRangeCounts());
+        context.getStatusMgr()
+                .registerExportRangeCount(table.getOwner(), table.getName(), ranges.size());
+        TableSplitPlanner planner =
+                new TableSplitPlanner(config.getSourceDBType().getExportHelper());
+        for (SplitRange range : ranges) {
+            String rangeCondition = planner.buildRangeCondition(plan.getSplitColumn(), range);
+            LOG.debug(
+                    "[DEBUG-SPLIT] "
+                            + table.getOwner()
+                            + "."
+                            + table.getName()
+                            + " range condition: "
+                            + rangeCondition);
+            executeTask2(taskFactory.createExportTableRecordsRangeTask(table, rangeCondition));
+        }
+    }
+
+    /**
+     * Runs {@code TableSplitPlanner#plan} for one table over a short-lived source connection,
+     * acquired and released the same way each individual export task acquires its own connection.
+     *
+     * <p>Splitting is only an optimization, so every {@link SQLException} and {@link
+     * RuntimeException} raised while planning falls back to one unsplit task instead of failing the
+     * migration. That covers a query error, the planning connection itself failing ({@code
+     * JDBCConnectErrorException}, which {@code JDBCConManager} wraps every connect failure in - the
+     * planning connection is one more than the export threads hold, so a source with a tight
+     * connection limit can refuse just this one), and a runtime error from the driver. {@link
+     * Error}s are not caught and still stop the migration.
+     *
+     * <p>What the fallback means:
+     *
+     * <ul>
+     *   <li>A source that really is unreachable still fails the migration, as it would without
+     *       splitting: the unsplit task opens its own connection and fails there. The failure is
+     *       only confirmed one connection attempt later.
+     *   <li>A stop in progress still propagates: the planning connection then fails with
+     *       "Disposed.", and the fallback task's submission fails on the interrupted executor.
+     *   <li>A bug in the planner is swallowed the same way and only turns the split off, so the
+     *       migration succeeds without it. The warning logged below, with its stack trace, is the
+     *       only trace - look for it when a split was expected but did not happen.
+     * </ul>
+     *
+     * <p>The fallback relies on planning having no side effects: nothing of the table is registered
+     * or scheduled until a plan is returned, so a failure cannot leave a partial split behind. Keep
+     * it that way when changing this method or {@code TableSplitPlanner#plan}.
+     *
+     * <p>A table without a usable split column is turned down from its metadata alone ({@code
+     * TableSplitPlanner#determineSplitColumn}, no DB access), so it never opens the planning
+     * connection. That metadata is the source schema read before the migration starts - the same
+     * {@code srcTable} the plan itself picks its column from - so this decides exactly as the plan
+     * would have.
+     *
+     * @param srcTable the table's metadata, already resolved by the caller
+     * @param degree requested degree of parallelism (currently always {@link
+     *     MigrationConfiguration#getParallelExportDefaultDegree()} - see {@link
+     *     #scheduleTableExport})
+     * @return the plan, or {@code null} if planning failed - the caller then exports the table as
+     *     one unsplit task
+     */
+    private ParallelExportPlan planParallelExport(
+            MigrationConfiguration config,
+            SourceEntryTableConfig table,
+            Table srcTable,
+            int degree) {
+        Connection conn = null; // NOPMD
+        try {
+            TableSplitPlanner planner =
+                    new TableSplitPlanner(config.getSourceDBType().getExportHelper());
+            // Turned down from the metadata alone, before any connection is opened. plan() below
+            // makes the same column choice again, on purpose: it stays self-contained for any
+            // caller, and both run on the same srcTable, so the two can never disagree. The
+            // repeat is only an in-memory walk over the PK and indexes.
+            if (planner.determineSplitColumn(srcTable, config.getSourceDBType()) == null) {
+                return ParallelExportPlan.disabled(
+                        srcTable, "No usable split column (PK / unique index / index) was found.");
+            }
+            conn = context.getConnManager().getSourceConnection();
+            return planner.plan(
+                    conn,
+                    srcTable,
+                    config.getSourceDBType(),
+                    degree,
+                    config.getParallelExportMaxRangeShare());
+        } catch (SQLException | RuntimeException ex) {
+            LOG.warn(
+                    "Failed to plan parallel export for "
+                            + table.getOwner()
+                            + "."
+                            + table.getName()
+                            + "; falling back to a single unsplit task.",
+                    ex);
+            return null;
+        } finally {
+            if (conn != null) {
+                context.getConnManager().closeSrc(conn);
+            }
+        }
     }
 
     /** Schedule export Primary Key tasks. */
