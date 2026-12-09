@@ -2652,6 +2652,34 @@ class MigrationConfigurationTest {
         }
     }
 
+    @Nested
+    @DisplayName("parallel export degree")
+    class ParallelExportDegree {
+
+        @ParameterizedTest(name = "[{index}] {0} -> {1}")
+        @DisplayName("a degree outside 2..64 is moved to the nearest end of the range")
+        @CsvSource({
+            // Inside the range: kept as is, both ends included.
+            "2,     2",
+            "4,     4",
+            "64,    64",
+            // Below the range: the minimum.
+            "1,     2",
+            "0,     2",
+            "-5,    2",
+            // Above the range: the maximum.
+            "65,    64",
+            "1000,  64",
+        })
+        void outOfRangeDegree_isClampedToTheRange(int requested, int expected) {
+            MigrationConfiguration config = new MigrationConfiguration();
+
+            config.setParallelExportDefaultDegree(requested);
+
+            assertThat(config.getParallelExportDefaultDegree()).isEqualTo(expected);
+        }
+    }
+
     /** A table under schema hr with one column, switched off first so the flags can be set. */
     private static SourceEntryTableConfig selectedTable(
             String name, boolean createNewTable, boolean migrateData) {
