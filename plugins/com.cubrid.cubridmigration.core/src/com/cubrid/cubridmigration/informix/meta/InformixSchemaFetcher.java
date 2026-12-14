@@ -243,9 +243,10 @@ public class InformixSchemaFetcher extends AbstractJDBCSchemaFetcher {
         if (table.getIndexes().isEmpty()) {
             return;
         }
-        ResultSet rs = null; // NOPMD
+        PreparedStatement stmt = null;
+        ResultSet rs = null;
         try {
-            PreparedStatement stmt = conn.prepareStatement(DESC_INDEX_COLUMN_QUERY);
+            stmt = conn.prepareStatement(DESC_INDEX_COLUMN_QUERY);
             stmt.setString(1, table.getName());
             stmt.setString(2, getSchemaName(schema).toLowerCase(Locale.US));
             rs = stmt.executeQuery();
@@ -260,6 +261,7 @@ public class InformixSchemaFetcher extends AbstractJDBCSchemaFetcher {
             LOG.warn("Could not read index column order of table " + table.getName(), ex);
         } finally {
             Closer.close(rs);
+            Closer.close(stmt);
         }
     }
 
