@@ -29,15 +29,25 @@
  */
 package com.cubrid.cubridmigration.informix.meta;
 
+import static com.cubrid.cubridmigration.testutil.JdbcMockFactory.attachMetaData;
 import static com.cubrid.cubridmigration.testutil.JdbcMockFactory.attachPreparedQuery;
+import static com.cubrid.cubridmigration.testutil.JdbcMockFactory.resultSetOf;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cubrid.cubridmigration.core.dbobject.Catalog;
+import com.cubrid.cubridmigration.core.dbobject.Column;
 import com.cubrid.cubridmigration.core.dbobject.Function;
+import com.cubrid.cubridmigration.core.dbobject.Index;
 import com.cubrid.cubridmigration.core.dbobject.Procedure;
+import com.cubrid.cubridmigration.core.dbobject.Schema;
 import com.cubrid.cubridmigration.core.dbobject.Sequence;
 import com.cubrid.cubridmigration.core.dbobject.Table;
 import com.cubrid.cubridmigration.core.dbobject.Trigger;
@@ -50,10 +60,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.Arrays;
 import java.util.List;
 import java.util.MissingFormatArgumentException;
 
@@ -227,6 +240,126 @@ class InformixSchemaFetcherTest {
     @DisplayName("an event with no mapping -> the body returned untouched")
     void unknownEvent_returnsTheBodyUntouched() throws Exception {
         assertThat(buildTriggerDDL("trigger body", "trg1", "X")).isEqualTo("trigger body");
+    }
+
+    // TOOLS-5102: the Informix driver answers ASC_OR_DESC with null for every index column, so the
+    // direction has to come from sysindexes (negative partN = descending).
+    @Test
+    @DisplayName("indexes that differ only in direction keep their column order rules")
+    void descendingColumns_areReadFromSysindexes() throws SQLException {
+        Connection conn = mock(Connection.class);
+        stubDriverIndexInfo(conn);
+        ResultSet desc = attachPreparedQuery(conn, 4);
+        when(desc.getString("idxname")).thenReturn("ix2", "ix2", "ix3", "ix4");
+        when(desc.getString("colname"))
+                .thenReturn("manu_code", "stock_num", "manu_code", "stock_num");
+        Table table = stockTest();
+
+        FETCHER.buildTableIndexes(conn, null, informixSchema(), table);
+
+        assertThat(orderOf(table, "ix1")).containsExactly(true, true);
+        assertThat(orderOf(table, "ix2")).containsExactly(false, false);
+        assertThat(orderOf(table, "ix3")).containsExactly(true, false);
+        assertThat(orderOf(table, "ix4")).containsExactly(false, true);
+        assertThat(table.getIndexByName("ix4").getColumnNames())
+                .containsExactly("stock_num", "manu_code");
+        PreparedStatement stmt = conn.prepareStatement("");
+        verify(stmt).setString(1, "stock_test");
+        verify(stmt).setString(2, "informix");
+    }
+
+    @Test
+    @DisplayName("no descending rows in sysindexes -> every column stays ascending")
+    void noDescendingRows_keepsAscending() throws SQLException {
+        Connection conn = mock(Connection.class);
+        stubDriverIndexInfo(conn);
+        attachPreparedQuery(conn, 0);
+        Table table = stockTest();
+
+        FETCHER.buildTableIndexes(conn, null, informixSchema(), table);
+
+        for (String name : Arrays.asList("ix1", "ix2", "ix3", "ix4")) {
+            assertThat(orderOf(table, name)).containsExactly(true, true);
+        }
+    }
+
+    @Test
+    @DisplayName("padded or differently cased names still match; unknown or null rows are skipped")
+    void sysindexesRows_areTrimmedAndUnknownOnesSkipped() throws SQLException {
+        Connection conn = mock(Connection.class);
+        stubDriverIndexInfo(conn);
+        ResultSet desc = attachPreparedQuery(conn, 4);
+        when(desc.getString("idxname")).thenReturn(" ix2 ", "ix9", null, "ix3");
+        when(desc.getString("colname")).thenReturn("STOCK_NUM ", "stock_num", "manu_code", null);
+        Table table = stockTest();
+
+        FETCHER.buildTableIndexes(conn, null, informixSchema(), table);
+
+        assertThat(orderOf(table, "ix2")).containsExactly(false, true);
+        assertThat(orderOf(table, "ix3")).containsExactly(true, true);
+        assertThat(table.getIndexes()).hasSize(4);
+    }
+
+    @Test
+    @DisplayName("a failing sysindexes read keeps the indexes the driver returned")
+    void failingSysindexesRead_keepsTheIndexes() throws SQLException {
+        Connection conn = mock(Connection.class);
+        stubDriverIndexInfo(conn);
+        when(conn.prepareStatement(anyString())).thenThrow(new SQLException("no access"));
+        Table table = stockTest();
+
+        FETCHER.buildTableIndexes(conn, null, informixSchema(), table);
+
+        assertThat(table.getIndexes()).hasSize(4);
+        assertThat(orderOf(table, "ix2")).containsExactly(true, true);
+    }
+
+    /** getIndexInfo() rows as Informix JDBC 4.50 returns them: ASC_OR_DESC is always null. */
+    private static void stubDriverIndexInfo(Connection conn) throws SQLException {
+        DatabaseMetaData metaData = attachMetaData(conn);
+        ResultSet rs = resultSetOf(8);
+        when(rs.getString("INDEX_NAME"))
+                .thenReturn("ix1", "ix1", "ix2", "ix2", "ix3", "ix3", "ix4", "ix4");
+        when(rs.getString("COLUMN_NAME"))
+                .thenReturn(
+                        "stock_num",
+                        "manu_code",
+                        "stock_num",
+                        "manu_code",
+                        "stock_num",
+                        "manu_code",
+                        "stock_num",
+                        "manu_code");
+        when(rs.getString("TYPE")).thenReturn(String.valueOf(DatabaseMetaData.tableIndexOther));
+        when(rs.getBoolean("NON_UNIQUE")).thenReturn(true);
+        when(rs.getString("ASC_OR_DESC")).thenReturn(null);
+        when(metaData.getIndexInfo(any(), any(), anyString(), anyBoolean(), anyBoolean()))
+                .thenReturn(rs);
+    }
+
+    private static Table stockTest() {
+        Table table = new Table();
+        table.setName("stock_test");
+        for (String name : Arrays.asList("stock_num", "manu_code", "description")) {
+            Column column = new Column();
+            column.setName(name);
+            table.addColumn(column);
+        }
+        return table;
+    }
+
+    private static Schema informixSchema() {
+        Catalog catalog = new Catalog();
+        catalog.setName("cmtdb");
+        Schema schema = new Schema(catalog);
+        schema.setName("INFORMIX");
+        return schema;
+    }
+
+    private static List<Boolean> orderOf(Table table, String indexName) {
+        Index index = table.getIndexByName(indexName);
+        assertThat(index).as(indexName).isNotNull();
+        return index.getColumnOrderRules();
     }
 
     @SuppressWarnings("unchecked")

@@ -39,6 +39,7 @@ import com.cubrid.cubridmigration.core.dbobject.Catalog;
 import com.cubrid.cubridmigration.core.dbobject.Column;
 import com.cubrid.cubridmigration.core.dbobject.DBObjectFactory;
 import com.cubrid.cubridmigration.core.dbobject.Function;
+import com.cubrid.cubridmigration.core.dbobject.Index;
 import com.cubrid.cubridmigration.core.dbobject.Procedure;
 import com.cubrid.cubridmigration.core.dbobject.Schema;
 import com.cubrid.cubridmigration.core.dbobject.Sequence;
@@ -50,6 +51,7 @@ import com.cubrid.cubridmigration.core.export.DBExportHelper;
 import com.cubrid.cubridmigration.informix.InformixDataTypeHelper;
 import com.cubrid.cubridmigration.informix.export.InformixExportHelper;
 
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 
 import java.math.BigInteger;
@@ -60,8 +62,10 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -94,6 +98,14 @@ public class InformixSchemaFetcher extends AbstractJDBCSchemaFetcher {
             "select * FROM systables where statlevel ='A' and tabtype='V' and owner=?";
     static final String RETREIVE_TABLE =
             "select * FROM systables where statlevel ='A' and tabtype='T' and owner=?";
+    // A negative partN in sysindexes marks a descending key column.
+    static final String DESC_INDEX_COLUMN_QUERY =
+            "select si.idxname, sc.colname from systables st, sysindexes si, syscolumns sc"
+                    + " where st.tabid = si.tabid and sc.tabid = st.tabid"
+                    + " and st.tabname = ? and st.owner = ?"
+                    + " and sc.colno in (-si.part1, -si.part2, -si.part3, -si.part4, -si.part5,"
+                    + " -si.part6, -si.part7, -si.part8, -si.part9, -si.part10, -si.part11,"
+                    + " -si.part12, -si.part13, -si.part14, -si.part15, -si.part16)";
 
     private static final Logger LOG = LogUtil.getLogger(InformixSchemaFetcher.class);
 
@@ -211,6 +223,60 @@ public class InformixSchemaFetcher extends AbstractJDBCSchemaFetcher {
                 ;
             }
         }
+    }
+
+    /**
+     * Extract Table's Indexes. The Informix JDBC driver returns ASC_OR_DESC as null from
+     * getIndexInfo(), so every column comes back ascending; the real direction is read from
+     * sysindexes, where a negative partN means a descending column.
+     *
+     * @param conn Connection
+     * @param catalog Catalog
+     * @param schema Schema
+     * @param table Table
+     * @throws SQLException e
+     */
+    protected void buildTableIndexes(
+            final Connection conn, final Catalog catalog, final Schema schema, final Table table)
+            throws SQLException {
+        super.buildTableIndexes(conn, catalog, schema, table);
+        if (table.getIndexes().isEmpty()) {
+            return;
+        }
+        ResultSet rs = null; // NOPMD
+        try {
+            PreparedStatement stmt = conn.prepareStatement(DESC_INDEX_COLUMN_QUERY);
+            stmt.setString(1, table.getName());
+            stmt.setString(2, getSchemaName(schema).toLowerCase(Locale.US));
+            rs = stmt.executeQuery();
+            while (rs.next()) {
+                Index index = table.getIndexByName(StringUtils.trim(rs.getString("idxname")));
+                Column column = table.getColumnByName(StringUtils.trim(rs.getString("colname")));
+                if (index != null && column != null) {
+                    setColumnDescending(index, column.getName());
+                }
+            }
+        } catch (SQLException ex) {
+            LOG.warn("Could not read index column order of table " + table.getName(), ex);
+        } finally {
+            Closer.close(rs);
+        }
+    }
+
+    /**
+     * Mark one column of an index as descending, keeping the column order.
+     *
+     * @param index Index
+     * @param columnName String
+     */
+    private static void setColumnDescending(Index index, String columnName) {
+        List<String> names = index.getColumnNames();
+        List<Boolean> rules = index.getColumnOrderRules();
+        Map<String, Boolean> columns = new LinkedHashMap<String, Boolean>();
+        for (int i = 0; i < names.size(); i++) {
+            columns.put(names.get(i), rules.get(i) && !names.get(i).equals(columnName));
+        }
+        index.setIndexColumns(columns);
     }
 
     /**
