@@ -901,7 +901,12 @@ public final class MySQLSchemaFetcher extends AbstractJDBCSchemaFetcher {
             return "";
         }
         if (ddl.indexOf("PARTITION BY") > -1) {
-            return ddl.substring(ddl.indexOf("PARTITION BY"), ddl.length() - 2);
+            String partitionDDL = ddl.substring(ddl.indexOf("PARTITION BY")).trim();
+            if (partitionDDL.endsWith("*/")) {
+                // MySQL wraps the clause as /*!50100 PARTITION BY ... */; MariaDB does not
+                partitionDDL = partitionDDL.substring(0, partitionDDL.length() - 2).trim();
+            }
+            return partitionDDL;
         }
         return "";
     }
