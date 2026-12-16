@@ -1954,6 +1954,49 @@ class MigrationConfigurationTest {
         }
     }
 
+    /** A table "t" with ix_ab_1 (a, b) and ix_ab_desc (a DESC, b), both selected. */
+    private static MigrationConfiguration descAndAscIndexes(SourceEntryTableConfig tableConfig) {
+        MigrationConfiguration config = new MigrationConfiguration();
+        Table targetTable = new Table();
+        targetTable.setName("t");
+        Index asc = new Index();
+        asc.setName("ix_ab_1");
+        asc.addColumn("a", true);
+        asc.addColumn("b", true);
+        targetTable.addIndex(asc);
+        Index desc = new Index();
+        desc.setName("ix_ab_desc");
+        desc.addColumn("a", false);
+        desc.addColumn("b", true);
+        targetTable.addIndex(desc);
+        config.addTargetTableSchema(targetTable);
+
+        tableConfig.setName("t");
+        tableConfig.setTarget("t");
+        tableConfig.setCreateNewTable(true);
+        tableConfig.addIndexConfig("ix_ab_1", "ix_ab_1", true);
+        tableConfig.addIndexConfig("ix_ab_desc", "ix_ab_desc", true);
+        config.addExpEntryTableCfg(tableConfig);
+        return config;
+    }
+
+    @Nested
+    @DisplayName("getSourceIndexColumnsWithOrder()")
+    class GetSourceIndexColumnsWithOrder {
+
+        @Test
+        @DisplayName("a DESC column is returned as \"name DESC\", an ASC column as its name")
+        void descColumn_hasDescSuffix() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = descAndAscIndexes(tableConfig);
+
+            assertThat(config.getSourceIndexColumnsWithOrder(tableConfig, "ix_ab_desc"))
+                    .containsExactly("a DESC", "b");
+            assertThat(config.getSourceIndexColumns(tableConfig, "ix_ab_desc"))
+                    .containsExactly("a", "b");
+        }
+    }
+
     @Nested
     @DisplayName("getSourceIndexColumns()")
     class GetSourceIndexColumns {
@@ -2138,6 +2181,14 @@ class MigrationConfigurationTest {
         }
 
         @Test
+        @DisplayName("(a DESC, b) and (a, b) are not duplicates")
+        void descAndAscOnSameColumns_returnsFalse() {
+            MigrationConfiguration config = descAndAscIndexes(new SourceEntryTableConfig());
+
+            assertThat(config.hasDuplicateIndexes()).isFalse();
+        }
+
+        @Test
         @DisplayName("table skipped from creation is ignored even if duplicate indexes exist")
         void uncreatedTable_isIgnored() {
             MigrationConfiguration config = new MigrationConfiguration();
@@ -2300,6 +2351,18 @@ class MigrationConfigurationTest {
 
             assertThat(tableConfig.getIndexConfig("ix1").isCreate()).isTrue();
             assertThat(tableConfig.getIndexConfig("ix2").isCreate()).isTrue();
+        }
+
+        @Test
+        @DisplayName("(a DESC, b) stays selected next to (a, b)")
+        void descAndAscOnSameColumns_bothRemainSelected() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = descAndAscIndexes(tableConfig);
+
+            config.retainOneIndexPerDuplicateColumnList();
+
+            assertThat(tableConfig.getIndexConfig("ix_ab_1").isCreate()).isTrue();
+            assertThat(tableConfig.getIndexConfig("ix_ab_desc").isCreate()).isTrue();
         }
     }
 
@@ -2598,6 +2661,19 @@ class MigrationConfigurationTest {
             config.addExpEntryTableCfg(tableConfig);
 
             return config.getSelectedTargetIndexes(targetTable);
+        }
+
+        @Test
+        @DisplayName("(a DESC, b) is kept next to (a, b) when both are selected")
+        void descAndAscOnSameColumns_bothKept() {
+            MigrationConfiguration config = descAndAscIndexes(new SourceEntryTableConfig());
+
+            List<Index> selected =
+                    config.getSelectedTargetIndexes(config.getTargetTableSchema("t"));
+
+            assertThat(selected)
+                    .extracting(Index::getName)
+                    .containsExactly("ix_ab_1", "ix_ab_desc");
         }
 
         @Test

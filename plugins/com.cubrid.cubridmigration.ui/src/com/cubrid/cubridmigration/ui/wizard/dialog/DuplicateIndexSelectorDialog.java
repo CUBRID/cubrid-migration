@@ -119,7 +119,7 @@ public class DuplicateIndexSelectorDialog extends Dialog {
                     for (int i = 0; i < group.size(); i++) {
                         SourceIndexConfig index = group.get(i);
                         List<String> columns =
-                                cfg.getSourceIndexColumns(tableConfig, index.getName());
+                                cfg.getSourceIndexColumnsWithOrder(tableConfig, index.getName());
                         data.add(
                                 new Object[] {
                                     displayedTables.add(tableConfig) ? tableName : "",
@@ -197,7 +197,7 @@ public class DuplicateIndexSelectorDialog extends Dialog {
         List<String> columns =
                 parent == null
                         ? Collections.emptyList()
-                        : cfg.getSourceIndexColumns(parent, index.getName());
+                        : cfg.getSourceIndexColumnsWithOrder(parent, index.getName());
         if (columns.isEmpty()) {
             return "index:" + index.getName().toLowerCase(java.util.Locale.ROOT);
         }
@@ -427,7 +427,7 @@ public class DuplicateIndexSelectorDialog extends Dialog {
         String tableName = getDisplayTableName(table);
         String groupIdentity = tableName + "|" + columnGroupKey;
         if (unselectedColumnGroups.add(groupIdentity)) {
-            List<String> columns = cfg.getSourceIndexColumns(table, index.getName());
+            List<String> columns = cfg.getSourceIndexColumnsWithOrder(table, index.getName());
             unselectedIndexes.add(
                     new UnselectedIndexesConfirmDialog.UnselectedIndex(
                             tableName, String.join(", ", columns)));
