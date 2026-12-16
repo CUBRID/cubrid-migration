@@ -340,10 +340,14 @@ class Data2StrTranslatorTest {
                     () -> assertThat(dir.resolve("lob")).doesNotExist());
         }
 
-        @ParameterizedTest(name = "[{index}] {0}, no lob file list -> NULL")
-        @DisplayName("with no LOB file list a local output renders the LOB value as NULL")
-        @ValueSource(strings = {"blob", "clob"})
-        void noLobFileList_rendersNull(String dataType) {
+        @ParameterizedTest(name = "[{index}] {0}, no lob file list -> {1}")
+        @DisplayName("with no LOB file list the LOB value stays inline and writes no file")
+        @CsvSource({
+            // The error SQL file passes no LOB file list, so its LOB values must stay inline.
+            "blob, X'01'",
+            "clob, '''abc'''",
+        })
+        void noLobFileList_staysInline(String dataType, String expected) {
             Object value = "blob".equals(dataType) ? new byte[] {1} : "abc";
 
             String result =
@@ -351,7 +355,7 @@ class Data2StrTranslatorTest {
                             .stringValueOf(value, lobColumn(dataType), null);
 
             assertAll(
-                    () -> assertThat(result).isEqualTo("NULL"),
+                    () -> assertThat(result).isEqualTo(expected),
                     () -> assertThat(dir.resolve("lob")).doesNotExist());
         }
     }
