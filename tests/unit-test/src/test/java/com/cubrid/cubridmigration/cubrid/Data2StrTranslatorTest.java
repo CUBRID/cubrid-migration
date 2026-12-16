@@ -31,6 +31,7 @@ package com.cubrid.cubridmigration.cubrid;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertAll;
 
 import com.cubrid.cubridmigration.core.dbobject.Column;
 import com.cubrid.cubridmigration.core.dbobject.Record.ColumnValue;
@@ -44,12 +45,16 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Date;
 import java.sql.Time;
 import java.sql.Timestamp;
@@ -57,6 +62,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.TimeZone;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @DisplayName("Data2StrTranslator")
 @ResourceLock(Resources.TIME_ZONE)
@@ -227,6 +234,125 @@ class Data2StrTranslatorTest {
             assertThatThrownBy(() -> TRANSLATOR.stringValueOf("ab", column, new ArrayList<>()))
                     .isInstanceOf(FormatCUBRIDDataTypeException.class)
                     .hasMessage("Can not format data \"ab\" to data type \"SEQUENCE\"");
+        }
+    }
+
+    @Nested
+    @DisplayName("LOB values")
+    class LobValues {
+
+        @TempDir Path dir;
+
+        private Data2StrTranslator translatorFor(int destType) {
+            MigrationConfiguration config = new MigrationConfiguration();
+            return new Data2StrTranslator(
+                    dir.toString(), config, new MigrationDirAndFilesManager(config), destType);
+        }
+
+        private Column lobColumn(String dataType) {
+            Column column = columnOf(dataType, "c");
+            column.getTableOrView().setOwner("dbo");
+            return column;
+        }
+
+        private List<Path> lobFilesOnDisk() throws Exception {
+            Path lobDir = dir.resolve("lob").resolve("dbo").resolve("test");
+            if (!Files.exists(lobDir)) {
+                return new ArrayList<>();
+            }
+            try (Stream<Path> files = Files.walk(lobDir)) {
+                return files.filter(Files::isRegularFile).collect(Collectors.toList());
+            }
+        }
+
+        @ParameterizedTest(name = "[{index}] blob, destination {0} -> lob/ file")
+        @DisplayName("a BLOB for any local output is written to its own file under lob/")
+        @ValueSource(
+                ints = {
+                    MigrationConfiguration.DEST_DB_UNLOAD,
+                    MigrationConfiguration.DEST_CSV,
+                    MigrationConfiguration.DEST_SQL,
+                    MigrationConfiguration.DEST_XLS,
+                    MigrationConfiguration.DEST_XLSX
+                })
+        void localOutputBlob_writesALobFile(int destType) throws Exception {
+            List<String> lobFiles = new ArrayList<>();
+            byte[] data = {1, 2, 3};
+
+            String result =
+                    translatorFor(destType).stringValueOf(data, lobColumn("blob"), lobFiles);
+
+            List<Path> written = lobFilesOnDisk();
+            assertThat(written).hasSize(1);
+            assertAll(
+                    () -> assertThat(Files.readAllBytes(written.get(0))).isEqualTo(data),
+                    () -> assertThat(lobFiles).containsExactly(written.get(0).toString()),
+                    () -> assertThat(result).startsWith("^E'B3|file:").endsWith("|test'"));
+        }
+
+        @ParameterizedTest(name = "[{index}] clob, destination {0} -> lob/ file")
+        @DisplayName("a CLOB for any local output is written to its own file under lob/")
+        @ValueSource(
+                ints = {
+                    MigrationConfiguration.DEST_DB_UNLOAD,
+                    MigrationConfiguration.DEST_CSV,
+                    MigrationConfiguration.DEST_SQL,
+                    MigrationConfiguration.DEST_XLS,
+                    MigrationConfiguration.DEST_XLSX
+                })
+        void localOutputClob_writesALobFile(int destType) throws Exception {
+            List<String> lobFiles = new ArrayList<>();
+
+            String result =
+                    translatorFor(destType).stringValueOf("abc", lobColumn("clob"), lobFiles);
+
+            List<Path> written = lobFilesOnDisk();
+            assertThat(written).hasSize(1);
+            assertAll(
+                    () ->
+                            assertThat(
+                                            new String(
+                                                    Files.readAllBytes(written.get(0)),
+                                                    StandardCharsets.UTF_8))
+                                    .isEqualTo("abc"),
+                    () -> assertThat(lobFiles).containsExactly(written.get(0).toString()),
+                    () -> assertThat(result).startsWith("^E'C3|file:").endsWith("|test'"));
+        }
+
+        @ParameterizedTest(name = "[{index}] {0}, online -> {1}...")
+        @DisplayName("an online migration keeps the LOB value inline and writes no file")
+        @CsvSource({
+            // BLOB falls back to the bit formatter, CLOB to the varchar formatter.
+            "blob, X'",
+            "clob, '''abc'''",
+        })
+        void onlineLob_staysInline(String dataType, String expectedPrefix) {
+            Object value = "blob".equals(dataType) ? new byte[] {(byte) 0xab} : "abc";
+            List<String> lobFiles = new ArrayList<>();
+
+            String result =
+                    translatorFor(MigrationConfiguration.DEST_ONLINE)
+                            .stringValueOf(value, lobColumn(dataType), lobFiles);
+
+            assertAll(
+                    () -> assertThat(result).startsWith(expectedPrefix),
+                    () -> assertThat(lobFiles).isEmpty(),
+                    () -> assertThat(dir.resolve("lob")).doesNotExist());
+        }
+
+        @ParameterizedTest(name = "[{index}] {0}, no lob file list -> NULL")
+        @DisplayName("with no LOB file list a local output renders the LOB value as NULL")
+        @ValueSource(strings = {"blob", "clob"})
+        void noLobFileList_rendersNull(String dataType) {
+            Object value = "blob".equals(dataType) ? new byte[] {1} : "abc";
+
+            String result =
+                    translatorFor(MigrationConfiguration.DEST_SQL)
+                            .stringValueOf(value, lobColumn(dataType), null);
+
+            assertAll(
+                    () -> assertThat(result).isEqualTo("NULL"),
+                    () -> assertThat(dir.resolve("lob")).doesNotExist());
         }
     }
 

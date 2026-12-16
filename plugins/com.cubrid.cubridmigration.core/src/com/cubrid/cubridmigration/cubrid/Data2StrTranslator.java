@@ -363,13 +363,13 @@ public class Data2StrTranslator implements IData2StrTranslator {
             return formater.format(dataVal);
         }
         if (dataTypeID == DataTypeConstant.CUBRID_DT_BLOB) {
-            if (targetDataFileFormat == MigrationConfiguration.DEST_DB_UNLOAD) {
+            if (targetDataFileFormat != MigrationConfiguration.DEST_ONLINE) {
                 return exportBlobToFile(dataVal, schemaName, tableName, lobFiles);
             }
             formater = formaters.get(DataTypeConstant.CUBRID_DT_BIT);
             return formater.format(dataVal);
         } else if (dataTypeID == DataTypeConstant.CUBRID_DT_CLOB) {
-            if (targetDataFileFormat == MigrationConfiguration.DEST_DB_UNLOAD) {
+            if (targetDataFileFormat != MigrationConfiguration.DEST_ONLINE) {
                 return exportClobToFile(dataVal, schemaName, tableName, lobFiles);
             }
             formater = formaters.get(DataTypeConstant.CUBRID_DT_VARCHAR);
