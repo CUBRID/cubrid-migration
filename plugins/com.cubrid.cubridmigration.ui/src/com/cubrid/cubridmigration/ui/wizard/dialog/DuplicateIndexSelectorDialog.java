@@ -55,7 +55,6 @@ import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.TableItem;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -194,14 +193,12 @@ public class DuplicateIndexSelectorDialog extends Dialog {
             return "";
         }
         SourceEntryTableConfig parent = index.getParent();
-        List<String> columns =
-                parent == null
-                        ? Collections.emptyList()
-                        : cfg.getSourceIndexColumnsWithOrder(parent, index.getName());
-        if (columns.isEmpty()) {
+        String columnKey =
+                parent == null ? "" : cfg.getSourceIndexColumnKey(parent, index.getName());
+        if (columnKey.isEmpty()) {
             return "index:" + index.getName().toLowerCase(java.util.Locale.ROOT);
         }
-        return "columns:" + MigrationConfiguration.normalizeIndexColumnList(columns);
+        return "columns:" + columnKey;
     }
 
     public DuplicateIndexSelectorDialog(Shell parentShell, MigrationConfiguration cfg) {

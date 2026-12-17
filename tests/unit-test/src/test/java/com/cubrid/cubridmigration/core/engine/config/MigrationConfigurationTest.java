@@ -1980,6 +1980,54 @@ class MigrationConfigurationTest {
         return config;
     }
 
+    /** A table "t" with ix_name (ASC on a column named "a DESC") and ix_desc (a DESC). */
+    private static MigrationConfiguration columnNamedDesc(SourceEntryTableConfig tableConfig) {
+        MigrationConfiguration config = new MigrationConfiguration();
+        Table targetTable = new Table();
+        targetTable.setName("t");
+        Index named = new Index();
+        named.setName("ix_name");
+        named.addColumn("a DESC", true);
+        targetTable.addIndex(named);
+        Index desc = new Index();
+        desc.setName("ix_desc");
+        desc.addColumn("a", false);
+        targetTable.addIndex(desc);
+        config.addTargetTableSchema(targetTable);
+
+        tableConfig.setName("t");
+        tableConfig.setTarget("t");
+        tableConfig.setCreateNewTable(true);
+        tableConfig.addIndexConfig("ix_name", "ix_name", true);
+        tableConfig.addIndexConfig("ix_desc", "ix_desc", true);
+        config.addExpEntryTableCfg(tableConfig);
+        return config;
+    }
+
+    @Nested
+    @DisplayName("getSourceIndexColumnKey()")
+    class GetSourceIndexColumnKey {
+
+        @Test
+        @DisplayName("a column named \"a DESC\" and column a sorted DESC get different keys")
+        void columnNamedDesc_differsFromDescColumn() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = columnNamedDesc(tableConfig);
+
+            assertThat(config.getSourceIndexColumnKey(tableConfig, "ix_name"))
+                    .isNotEqualTo(config.getSourceIndexColumnKey(tableConfig, "ix_desc"));
+        }
+
+        @Test
+        @DisplayName("an unknown index -> empty key")
+        void unknownIndex_returnsEmpty() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = columnNamedDesc(tableConfig);
+
+            assertThat(config.getSourceIndexColumnKey(tableConfig, "ix_none")).isEmpty();
+        }
+    }
+
     @Nested
     @DisplayName("getSourceIndexColumnsWithOrder()")
     class GetSourceIndexColumnsWithOrder {
@@ -2189,6 +2237,14 @@ class MigrationConfigurationTest {
         }
 
         @Test
+        @DisplayName("a column named \"a DESC\" and column a sorted DESC are not duplicates")
+        void columnNamedDesc_returnsFalse() {
+            MigrationConfiguration config = columnNamedDesc(new SourceEntryTableConfig());
+
+            assertThat(config.hasDuplicateIndexes()).isFalse();
+        }
+
+        @Test
         @DisplayName("table skipped from creation is ignored even if duplicate indexes exist")
         void uncreatedTable_isIgnored() {
             MigrationConfiguration config = new MigrationConfiguration();
@@ -2220,6 +2276,18 @@ class MigrationConfigurationTest {
     @Nested
     @DisplayName("retainOneIndexPerDuplicateColumnList()")
     class RetainOneIndexPerDuplicateColumnList {
+
+        @Test
+        @DisplayName("a column named \"a DESC\" and column a sorted DESC both stay selected")
+        void columnNamedDesc_keepsBoth() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = columnNamedDesc(tableConfig);
+
+            config.retainOneIndexPerDuplicateColumnList();
+
+            assertThat(tableConfig.getIndexConfig("ix_name").isCreate()).isTrue();
+            assertThat(tableConfig.getIndexConfig("ix_desc").isCreate()).isTrue();
+        }
 
         @Test
         @DisplayName("first selected index is kept while subsequent duplicate index is deselected")
@@ -2586,6 +2654,17 @@ class MigrationConfigurationTest {
     @Nested
     @DisplayName("getSelectedTargetIndexes()")
     class GetSelectedTargetIndexes {
+
+        @Test
+        @DisplayName("a column named \"a DESC\" and column a sorted DESC are both returned")
+        void columnNamedDesc_returnsBoth() {
+            MigrationConfiguration config = columnNamedDesc(new SourceEntryTableConfig());
+            Table targetTable = config.getTargetTableSchema("t");
+
+            assertThat(config.getSelectedTargetIndexes(targetTable))
+                    .extracting(Index::getName)
+                    .containsExactly("ix_name", "ix_desc");
+        }
 
         @Test
         @DisplayName("unselected index in source mapping is omitted from selected target indexes")
