@@ -266,6 +266,7 @@ class InformixSchemaFetcherTest {
         PreparedStatement stmt = conn.prepareStatement("");
         verify(stmt).setString(1, "stock_test");
         verify(stmt).setString(2, "informix");
+        verify(stmt).close();
     }
 
     @Test
