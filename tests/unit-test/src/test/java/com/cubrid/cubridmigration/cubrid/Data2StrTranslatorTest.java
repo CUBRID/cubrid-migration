@@ -266,12 +266,11 @@ class Data2StrTranslatorTest {
         }
 
         @ParameterizedTest(name = "[{index}] blob, destination {0} -> lob/ file")
-        @DisplayName("a BLOB for any local output is written to its own file under lob/")
+        @DisplayName("a BLOB for a loaddb-style output is written to its own file under lob/")
         @ValueSource(
                 ints = {
                     MigrationConfiguration.DEST_DB_UNLOAD,
                     MigrationConfiguration.DEST_CSV,
-                    MigrationConfiguration.DEST_SQL,
                     MigrationConfiguration.DEST_XLS,
                     MigrationConfiguration.DEST_XLSX
                 })
@@ -291,12 +290,11 @@ class Data2StrTranslatorTest {
         }
 
         @ParameterizedTest(name = "[{index}] clob, destination {0} -> lob/ file")
-        @DisplayName("a CLOB for any local output is written to its own file under lob/")
+        @DisplayName("a CLOB for a loaddb-style output is written to its own file under lob/")
         @ValueSource(
                 ints = {
                     MigrationConfiguration.DEST_DB_UNLOAD,
                     MigrationConfiguration.DEST_CSV,
-                    MigrationConfiguration.DEST_SQL,
                     MigrationConfiguration.DEST_XLS,
                     MigrationConfiguration.DEST_XLSX
                 })
@@ -317,6 +315,48 @@ class Data2StrTranslatorTest {
                                     .isEqualTo("abc"),
                     () -> assertThat(lobFiles).containsExactly(written.get(0).toString()),
                     () -> assertThat(result).startsWith("^E'C3|file:").endsWith("|test'"));
+        }
+
+        @ParameterizedTest(name = "[{index}] {0}, unload -> path of the written file")
+        @DisplayName("the loaddb LOB path, once its placeholder is filled, is the file written")
+        @ValueSource(strings = {"blob", "clob"})
+        void unloadLobPath_pointsAtTheWrittenFile(String dataType) throws Exception {
+            Object value = "blob".equals(dataType) ? new byte[] {1, 2, 3} : "abc";
+
+            String result =
+                    translatorFor(MigrationConfiguration.DEST_DB_UNLOAD)
+                            .stringValueOf(value, lobColumn(dataType), new ArrayList<>());
+
+            // OfflineImporter fills the placeholder with lob/<schema>/<table>/.
+            String lobDir =
+                    dir.resolve("lob")
+                            + "/"
+                            + Data2StrTranslator.getLobTableDir("dbo", "test")
+                            + "/";
+            String path =
+                    result.substring(result.indexOf("|file:") + 6, result.lastIndexOf('|'))
+                            .replace(Data2StrTranslator.LOBFILEPATH, lobDir);
+            assertThat(lobFilesOnDisk()).containsExactly(Path.of(path).normalize());
+        }
+
+        @ParameterizedTest(name = "[{index}] {0}, local SQL -> {1}(...)")
+        @DisplayName("local SQL writes the lob/ file and reads it back with a SQL function")
+        @CsvSource({"blob, BLOB_FROM_FILE", "clob, CLOB_FROM_FILE"})
+        void localSqlLob_readsTheFileWithASqlFunction(String dataType, String function)
+                throws Exception {
+            Object value = "blob".equals(dataType) ? new byte[] {1, 2, 3} : "abc";
+            List<String> lobFiles = new ArrayList<>();
+
+            String result =
+                    translatorFor(MigrationConfiguration.DEST_SQL)
+                            .stringValueOf(value, lobColumn(dataType), lobFiles);
+
+            List<Path> written = lobFilesOnDisk();
+            assertThat(written).hasSize(1);
+            String path = written.get(0).toAbsolutePath().toString().replace('\\', '/');
+            assertAll(
+                    () -> assertThat(lobFiles).containsExactly(written.get(0).toString()),
+                    () -> assertThat(result).isEqualTo(function + "('file:" + path + "')"));
         }
 
         @ParameterizedTest(name = "[{index}] {0}, online -> {1}...")
