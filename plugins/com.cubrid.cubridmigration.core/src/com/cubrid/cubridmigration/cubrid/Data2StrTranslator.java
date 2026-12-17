@@ -363,13 +363,13 @@ public class Data2StrTranslator implements IData2StrTranslator {
             return formater.format(dataVal);
         }
         if (dataTypeID == DataTypeConstant.CUBRID_DT_BLOB) {
-            if (targetDataFileFormat == MigrationConfiguration.DEST_DB_UNLOAD) {
+            if (targetDataFileFormat != MigrationConfiguration.DEST_ONLINE && lobFiles != null) {
                 return exportBlobToFile(dataVal, schemaName, tableName, lobFiles);
             }
             formater = formaters.get(DataTypeConstant.CUBRID_DT_BIT);
             return formater.format(dataVal);
         } else if (dataTypeID == DataTypeConstant.CUBRID_DT_CLOB) {
-            if (targetDataFileFormat == MigrationConfiguration.DEST_DB_UNLOAD) {
+            if (targetDataFileFormat != MigrationConfiguration.DEST_ONLINE && lobFiles != null) {
                 return exportClobToFile(dataVal, schemaName, tableName, lobFiles);
             }
             formater = formaters.get(DataTypeConstant.CUBRID_DT_VARCHAR);
@@ -447,9 +447,7 @@ public class Data2StrTranslator implements IData2StrTranslator {
                 PathUtils.mergePath(
                         lobFilePath,
                         "/lob/"
-                                + schemaName
-                                + "/"
-                                + tableName
+                                + getLobTableDir(schemaName, tableName)
                                 + "/"
                                 + lobDirDepth
                                 + "/"
@@ -469,6 +467,9 @@ public class Data2StrTranslator implements IData2StrTranslator {
             }
 
             lobFiles.add(blobFilePath);
+            if (targetDataFileFormat == MigrationConfiguration.DEST_SQL) {
+                return lobFromFile("BLOB_FROM_FILE", blobFilePath);
+            }
             return new StringBuffer(BLOB_HEADER)
                     .append(new File(blobFilePath).length())
                     .append(LOB_HEADER)
@@ -507,9 +508,7 @@ public class Data2StrTranslator implements IData2StrTranslator {
                 PathUtils.mergePath(
                         lobFilePath,
                         "/lob/"
-                                + schemaName
-                                + "/"
-                                + tableName
+                                + getLobTableDir(schemaName, tableName)
                                 + "/"
                                 + lobDirDepth
                                 + "/"
@@ -528,6 +527,9 @@ public class Data2StrTranslator implements IData2StrTranslator {
             }
 
             lobFiles.add(clobFilePath);
+            if (targetDataFileFormat == MigrationConfiguration.DEST_SQL) {
+                return lobFromFile("CLOB_FROM_FILE", clobFilePath);
+            }
 
             return new StringBuffer(CLOB_HEADER)
                     .append(new File(clobFilePath).length())
@@ -544,6 +546,31 @@ public class Data2StrTranslator implements IData2StrTranslator {
             LOG.error("", e);
         }
         return VALUE_NULL;
+    }
+
+    /**
+     * Folder of a table's LOB files under lob/. The loaddb line points at the same folder, so the
+     * file writer and the importer must both build it here.
+     *
+     * @param schemaName target schema
+     * @param tableName target table
+     * @return schema/table
+     */
+    public static String getLobTableDir(String schemaName, String tableName) {
+        return schemaName + "/" + tableName;
+    }
+
+    /**
+     * Local SQL is run by csql, which cannot read the loaddb ^E'...' notation, so the value reads
+     * the LOB file back with BLOB_FROM_FILE or CLOB_FROM_FILE.
+     *
+     * @param function BLOB_FROM_FILE or CLOB_FROM_FILE
+     * @param filePath LOB file path
+     * @return String
+     */
+    private static String lobFromFile(String function, String filePath) {
+        String path = new File(filePath).getAbsolutePath().replace(File.separatorChar, '/');
+        return function + "('file:" + path.replace("'", "''") + "')";
     }
 
     /**

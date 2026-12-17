@@ -786,11 +786,15 @@ public abstract class OfflineImporter extends Importer {
 
                 String fileStr = unloadFileUtil.stringValueOf(targetValue, targetColumn, lobFiles);
                 if (CollectionUtils.isNotEmpty(lobFiles)) {
+                    String lobTableDir =
+                            Data2StrTranslator.getLobTableDir(
+                                    targetColumn.getTableOrView().getOwner(),
+                                    targetColumn.getTableOrView().getName());
                     String lobDir = config.getTargetLOBRootPath();
                     if (StringUtils.isBlank(lobDir)) {
-                        lobDir = getLOBDir(stc.getTarget());
+                        lobDir = getLOBDir(lobTableDir);
                     } else {
-                        lobDir = lobDir + "lob/" + stc.getTarget() + "/";
+                        lobDir = lobDir + "lob/" + lobTableDir + "/";
                     }
                     fileStr = fileStr.replace(Data2StrTranslator.LOBFILEPATH, lobDir);
                 }
