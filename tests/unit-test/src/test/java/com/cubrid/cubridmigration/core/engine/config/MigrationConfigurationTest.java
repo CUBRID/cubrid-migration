@@ -2004,6 +2004,28 @@ class MigrationConfigurationTest {
         return config;
     }
 
+    /** A table "t" with ix_desc_1 and ix_desc_2, both (a DESC, b) and both selected. */
+    private static MigrationConfiguration twoSameDescIndexes(SourceEntryTableConfig tableConfig) {
+        MigrationConfiguration config = new MigrationConfiguration();
+        Table targetTable = new Table();
+        targetTable.setName("t");
+        for (String name : Arrays.asList("ix_desc_1", "ix_desc_2")) {
+            Index index = new Index();
+            index.setName(name);
+            index.addColumn("a", false);
+            index.addColumn("b", true);
+            targetTable.addIndex(index);
+            tableConfig.addIndexConfig(name, name, true);
+        }
+        config.addTargetTableSchema(targetTable);
+
+        tableConfig.setName("t");
+        tableConfig.setTarget("t");
+        tableConfig.setCreateNewTable(true);
+        config.addExpEntryTableCfg(tableConfig);
+        return config;
+    }
+
     @Nested
     @DisplayName("getSourceIndexColumnKey()")
     class GetSourceIndexColumnKey {
@@ -2245,6 +2267,14 @@ class MigrationConfigurationTest {
         }
 
         @Test
+        @DisplayName("two (a DESC, b) indexes are duplicates")
+        void twoSameDescIndexes_returnsTrue() {
+            MigrationConfiguration config = twoSameDescIndexes(new SourceEntryTableConfig());
+
+            assertThat(config.hasDuplicateIndexes()).isTrue();
+        }
+
+        @Test
         @DisplayName("table skipped from creation is ignored even if duplicate indexes exist")
         void uncreatedTable_isIgnored() {
             MigrationConfiguration config = new MigrationConfiguration();
@@ -2287,6 +2317,18 @@ class MigrationConfigurationTest {
 
             assertThat(tableConfig.getIndexConfig("ix_name").isCreate()).isTrue();
             assertThat(tableConfig.getIndexConfig("ix_desc").isCreate()).isTrue();
+        }
+
+        @Test
+        @DisplayName("two (a DESC, b) indexes -> only the first stays selected")
+        void twoSameDescIndexes_keepsFirst() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = twoSameDescIndexes(tableConfig);
+
+            config.retainOneIndexPerDuplicateColumnList();
+
+            assertThat(tableConfig.getIndexConfig("ix_desc_1").isCreate()).isTrue();
+            assertThat(tableConfig.getIndexConfig("ix_desc_2").isCreate()).isFalse();
         }
 
         @Test
@@ -2664,6 +2706,17 @@ class MigrationConfigurationTest {
             assertThat(config.getSelectedTargetIndexes(targetTable))
                     .extracting(Index::getName)
                     .containsExactly("ix_name", "ix_desc");
+        }
+
+        @Test
+        @DisplayName("two (a DESC, b) indexes, both selected -> only the first is returned")
+        void twoSameDescIndexes_returnsFirst() {
+            MigrationConfiguration config = twoSameDescIndexes(new SourceEntryTableConfig());
+            Table targetTable = config.getTargetTableSchema("t");
+
+            assertThat(config.getSelectedTargetIndexes(targetTable))
+                    .extracting(Index::getName)
+                    .containsExactly("ix_desc_1");
         }
 
         @Test
