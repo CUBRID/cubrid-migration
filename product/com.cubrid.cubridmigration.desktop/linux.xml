@@ -48,5 +48,16 @@
                 <include>logback.xml</include>
             </includes>
         </fileSet>
+        <fileSet>
+            <directory>${basedir}/../..</directory>
+            <outputDirectory>/</outputDirectory>
+            <includes>
+                <include>LICENSE</include>
+            </includes>
+        </fileSet>
+        <fileSet>
+            <directory>${basedir}/../../3rdparty</directory>
+            <outputDirectory>3rdparty</outputDirectory>
+        </fileSet>
     </fileSets>
 </assembly>
