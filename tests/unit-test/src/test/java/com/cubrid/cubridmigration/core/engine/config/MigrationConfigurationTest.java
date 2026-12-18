@@ -1954,6 +1954,119 @@ class MigrationConfigurationTest {
         }
     }
 
+    /** A table "t" with ix_ab_1 (a, b) and ix_ab_desc (a DESC, b), both selected. */
+    private static MigrationConfiguration descAndAscIndexes(SourceEntryTableConfig tableConfig) {
+        MigrationConfiguration config = new MigrationConfiguration();
+        Table targetTable = new Table();
+        targetTable.setName("t");
+        Index asc = new Index();
+        asc.setName("ix_ab_1");
+        asc.addColumn("a", true);
+        asc.addColumn("b", true);
+        targetTable.addIndex(asc);
+        Index desc = new Index();
+        desc.setName("ix_ab_desc");
+        desc.addColumn("a", false);
+        desc.addColumn("b", true);
+        targetTable.addIndex(desc);
+        config.addTargetTableSchema(targetTable);
+
+        tableConfig.setName("t");
+        tableConfig.setTarget("t");
+        tableConfig.setCreateNewTable(true);
+        tableConfig.addIndexConfig("ix_ab_1", "ix_ab_1", true);
+        tableConfig.addIndexConfig("ix_ab_desc", "ix_ab_desc", true);
+        config.addExpEntryTableCfg(tableConfig);
+        return config;
+    }
+
+    /** A table "t" with ix_name (ASC on a column named "a DESC") and ix_desc (a DESC). */
+    private static MigrationConfiguration columnNamedDesc(SourceEntryTableConfig tableConfig) {
+        MigrationConfiguration config = new MigrationConfiguration();
+        Table targetTable = new Table();
+        targetTable.setName("t");
+        Index named = new Index();
+        named.setName("ix_name");
+        named.addColumn("a DESC", true);
+        targetTable.addIndex(named);
+        Index desc = new Index();
+        desc.setName("ix_desc");
+        desc.addColumn("a", false);
+        targetTable.addIndex(desc);
+        config.addTargetTableSchema(targetTable);
+
+        tableConfig.setName("t");
+        tableConfig.setTarget("t");
+        tableConfig.setCreateNewTable(true);
+        tableConfig.addIndexConfig("ix_name", "ix_name", true);
+        tableConfig.addIndexConfig("ix_desc", "ix_desc", true);
+        config.addExpEntryTableCfg(tableConfig);
+        return config;
+    }
+
+    /** A table "t" with ix_desc_1 and ix_desc_2, both (a DESC, b) and both selected. */
+    private static MigrationConfiguration twoSameDescIndexes(SourceEntryTableConfig tableConfig) {
+        MigrationConfiguration config = new MigrationConfiguration();
+        Table targetTable = new Table();
+        targetTable.setName("t");
+        for (String name : Arrays.asList("ix_desc_1", "ix_desc_2")) {
+            Index index = new Index();
+            index.setName(name);
+            index.addColumn("a", false);
+            index.addColumn("b", true);
+            targetTable.addIndex(index);
+            tableConfig.addIndexConfig(name, name, true);
+        }
+        config.addTargetTableSchema(targetTable);
+
+        tableConfig.setName("t");
+        tableConfig.setTarget("t");
+        tableConfig.setCreateNewTable(true);
+        config.addExpEntryTableCfg(tableConfig);
+        return config;
+    }
+
+    @Nested
+    @DisplayName("getSourceIndexColumnKey()")
+    class GetSourceIndexColumnKey {
+
+        @Test
+        @DisplayName("a column named \"a DESC\" and column a sorted DESC get different keys")
+        void columnNamedDesc_differsFromDescColumn() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = columnNamedDesc(tableConfig);
+
+            assertThat(config.getSourceIndexColumnKey(tableConfig, "ix_name"))
+                    .isNotEqualTo(config.getSourceIndexColumnKey(tableConfig, "ix_desc"));
+        }
+
+        @Test
+        @DisplayName("an unknown index -> empty key")
+        void unknownIndex_returnsEmpty() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = columnNamedDesc(tableConfig);
+
+            assertThat(config.getSourceIndexColumnKey(tableConfig, "ix_none")).isEmpty();
+        }
+    }
+
+    @Nested
+    @DisplayName("getSourceIndexColumnsWithOrder()")
+    class GetSourceIndexColumnsWithOrder {
+
+        @Test
+        @DisplayName("a DESC column is returned as \"name DESC\", an ASC column as its name")
+        void descColumn_hasDescSuffix() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = descAndAscIndexes(tableConfig);
+
+            assertThat(config.getSourceIndexColumnsWithOrder(tableConfig, "ix_ab_desc"))
+                    .containsExactly("a DESC", "b");
+            assertThat(config.getSourceIndexColumns(tableConfig, "ix_ab_desc"))
+                    .containsExactly("a", "b");
+        }
+    }
+
     @Nested
     @DisplayName("getSourceIndexColumns()")
     class GetSourceIndexColumns {
@@ -2138,6 +2251,30 @@ class MigrationConfigurationTest {
         }
 
         @Test
+        @DisplayName("(a DESC, b) and (a, b) are not duplicates")
+        void descAndAscOnSameColumns_returnsFalse() {
+            MigrationConfiguration config = descAndAscIndexes(new SourceEntryTableConfig());
+
+            assertThat(config.hasDuplicateIndexes()).isFalse();
+        }
+
+        @Test
+        @DisplayName("a column named \"a DESC\" and column a sorted DESC are not duplicates")
+        void columnNamedDesc_returnsFalse() {
+            MigrationConfiguration config = columnNamedDesc(new SourceEntryTableConfig());
+
+            assertThat(config.hasDuplicateIndexes()).isFalse();
+        }
+
+        @Test
+        @DisplayName("two (a DESC, b) indexes are duplicates")
+        void twoSameDescIndexes_returnsTrue() {
+            MigrationConfiguration config = twoSameDescIndexes(new SourceEntryTableConfig());
+
+            assertThat(config.hasDuplicateIndexes()).isTrue();
+        }
+
+        @Test
         @DisplayName("table skipped from creation is ignored even if duplicate indexes exist")
         void uncreatedTable_isIgnored() {
             MigrationConfiguration config = new MigrationConfiguration();
@@ -2169,6 +2306,30 @@ class MigrationConfigurationTest {
     @Nested
     @DisplayName("retainOneIndexPerDuplicateColumnList()")
     class RetainOneIndexPerDuplicateColumnList {
+
+        @Test
+        @DisplayName("a column named \"a DESC\" and column a sorted DESC both stay selected")
+        void columnNamedDesc_keepsBoth() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = columnNamedDesc(tableConfig);
+
+            config.retainOneIndexPerDuplicateColumnList();
+
+            assertThat(tableConfig.getIndexConfig("ix_name").isCreate()).isTrue();
+            assertThat(tableConfig.getIndexConfig("ix_desc").isCreate()).isTrue();
+        }
+
+        @Test
+        @DisplayName("two (a DESC, b) indexes -> only the first stays selected")
+        void twoSameDescIndexes_keepsFirst() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = twoSameDescIndexes(tableConfig);
+
+            config.retainOneIndexPerDuplicateColumnList();
+
+            assertThat(tableConfig.getIndexConfig("ix_desc_1").isCreate()).isTrue();
+            assertThat(tableConfig.getIndexConfig("ix_desc_2").isCreate()).isFalse();
+        }
 
         @Test
         @DisplayName("first selected index is kept while subsequent duplicate index is deselected")
@@ -2300,6 +2461,18 @@ class MigrationConfigurationTest {
 
             assertThat(tableConfig.getIndexConfig("ix1").isCreate()).isTrue();
             assertThat(tableConfig.getIndexConfig("ix2").isCreate()).isTrue();
+        }
+
+        @Test
+        @DisplayName("(a DESC, b) stays selected next to (a, b)")
+        void descAndAscOnSameColumns_bothRemainSelected() {
+            SourceEntryTableConfig tableConfig = new SourceEntryTableConfig();
+            MigrationConfiguration config = descAndAscIndexes(tableConfig);
+
+            config.retainOneIndexPerDuplicateColumnList();
+
+            assertThat(tableConfig.getIndexConfig("ix_ab_1").isCreate()).isTrue();
+            assertThat(tableConfig.getIndexConfig("ix_ab_desc").isCreate()).isTrue();
         }
     }
 
@@ -2525,6 +2698,28 @@ class MigrationConfigurationTest {
     class GetSelectedTargetIndexes {
 
         @Test
+        @DisplayName("a column named \"a DESC\" and column a sorted DESC are both returned")
+        void columnNamedDesc_returnsBoth() {
+            MigrationConfiguration config = columnNamedDesc(new SourceEntryTableConfig());
+            Table targetTable = config.getTargetTableSchema("t");
+
+            assertThat(config.getSelectedTargetIndexes(targetTable))
+                    .extracting(Index::getName)
+                    .containsExactly("ix_name", "ix_desc");
+        }
+
+        @Test
+        @DisplayName("two (a DESC, b) indexes, both selected -> only the first is returned")
+        void twoSameDescIndexes_returnsFirst() {
+            MigrationConfiguration config = twoSameDescIndexes(new SourceEntryTableConfig());
+            Table targetTable = config.getTargetTableSchema("t");
+
+            assertThat(config.getSelectedTargetIndexes(targetTable))
+                    .extracting(Index::getName)
+                    .containsExactly("ix_desc_1");
+        }
+
+        @Test
         @DisplayName("unselected index in source mapping is omitted from selected target indexes")
         void unselectedIndex_isOmitted() {
             MigrationConfiguration config = new MigrationConfiguration();
@@ -2598,6 +2793,19 @@ class MigrationConfigurationTest {
             config.addExpEntryTableCfg(tableConfig);
 
             return config.getSelectedTargetIndexes(targetTable);
+        }
+
+        @Test
+        @DisplayName("(a DESC, b) is kept next to (a, b) when both are selected")
+        void descAndAscOnSameColumns_bothKept() {
+            MigrationConfiguration config = descAndAscIndexes(new SourceEntryTableConfig());
+
+            List<Index> selected =
+                    config.getSelectedTargetIndexes(config.getTargetTableSchema("t"));
+
+            assertThat(selected)
+                    .extracting(Index::getName)
+                    .containsExactly("ix_ab_1", "ix_ab_desc");
         }
 
         @Test
