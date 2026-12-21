@@ -52,6 +52,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -397,6 +399,49 @@ class Data2StrTranslatorTest {
             assertAll(
                     () -> assertThat(result).isEqualTo(expected),
                     () -> assertThat(dir.resolve("lob")).doesNotExist());
+        }
+
+        @ParameterizedTest(name = "[{index}] {0}, lob/ blocked by a file -> exception")
+        @DisplayName("a LOB directory that can not be created fails the value")
+        @ValueSource(strings = {"blob", "clob"})
+        void lobDirectoryNotCreatable_throwsFormatCUBRIDDataTypeException(String dataType)
+                throws Exception {
+            // A plain file named lob makes mkdirs() fail for everything below it.
+            Files.write(dir.resolve("lob"), new byte[0]);
+            Object value = "blob".equals(dataType) ? new byte[] {1} : "abc";
+            List<String> lobFiles = new ArrayList<>();
+
+            assertThatThrownBy(
+                            () ->
+                                    translatorFor(MigrationConfiguration.DEST_DB_UNLOAD)
+                                            .stringValueOf(value, lobColumn(dataType), lobFiles))
+                    .isInstanceOf(FormatCUBRIDDataTypeException.class)
+                    .hasMessageContaining("Can not create LOB directory");
+            assertThat(lobFiles).isEmpty();
+        }
+
+        @ParameterizedTest(name = "[{index}] destination {0}, write fails -> exception")
+        @DisplayName("a LOB file that fails to write fails the value instead of rendering NULL")
+        @ValueSource(
+                ints = {MigrationConfiguration.DEST_DB_UNLOAD, MigrationConfiguration.DEST_SQL})
+        void lobFileWriteFails_throwsFormatCUBRIDDataTypeException(int destType) {
+            // A stream that breaks while it is read stands in for a disk or source read failure.
+            InputStream failing =
+                    new InputStream() {
+                        @Override
+                        public int read() throws IOException {
+                            throw new IOException("read failed");
+                        }
+                    };
+            List<String> lobFiles = new ArrayList<>();
+
+            assertThatThrownBy(
+                            () ->
+                                    translatorFor(destType)
+                                            .stringValueOf(failing, lobColumn("blob"), lobFiles))
+                    .isInstanceOf(FormatCUBRIDDataTypeException.class)
+                    .hasMessageContaining("Can not write LOB file");
+            assertThat(lobFiles).isEmpty();
         }
     }
 

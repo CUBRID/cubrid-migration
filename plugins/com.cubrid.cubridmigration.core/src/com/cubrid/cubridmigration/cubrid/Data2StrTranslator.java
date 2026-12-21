@@ -464,6 +464,9 @@ public class Data2StrTranslator implements IData2StrTranslator {
 
             if (isPathExist) {
                 writeToFile(data, blobFilePath);
+            } else {
+                throw new FormatCUBRIDDataTypeException(
+                        "Can not create LOB directory \"" + parentFile + "\"");
             }
 
             lobFiles.add(blobFilePath);
@@ -481,11 +484,12 @@ public class Data2StrTranslator implements IData2StrTranslator {
                     .append(tableName)
                     .append("'")
                     .toString();
+        } catch (FormatCUBRIDDataTypeException e) {
+            throw e;
         } catch (Exception e) {
-            LOG.error("", e);
+            throw new FormatCUBRIDDataTypeException(
+                    "Can not write LOB file \"" + blobFilePath + "\"", e);
         }
-
-        return VALUE_NULL;
     }
 
     /**
@@ -524,6 +528,9 @@ public class Data2StrTranslator implements IData2StrTranslator {
 
             if (isPathExist) {
                 writeToFile(data, clobFilePath);
+            } else {
+                throw new FormatCUBRIDDataTypeException(
+                        "Can not create LOB directory \"" + parentFile + "\"");
             }
 
             lobFiles.add(clobFilePath);
@@ -542,10 +549,12 @@ public class Data2StrTranslator implements IData2StrTranslator {
                     .append(tableName)
                     .append("'")
                     .toString();
+        } catch (FormatCUBRIDDataTypeException e) {
+            throw e;
         } catch (Exception e) {
-            LOG.error("", e);
+            throw new FormatCUBRIDDataTypeException(
+                    "Can not write LOB file \"" + clobFilePath + "\"", e);
         }
-        return VALUE_NULL;
     }
 
     /**
