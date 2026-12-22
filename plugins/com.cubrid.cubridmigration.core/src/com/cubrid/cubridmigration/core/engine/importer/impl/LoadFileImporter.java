@@ -322,7 +322,10 @@ public class LoadFileImporter extends OfflineImporter {
 
             schemaName = resolveSchemaName(stc.getOwner());
             mergeDir = mdfm.getMergeFilesDir();
-            final String tableKey = schemaName + stc.getName();
+            final String tableName = config.getDataFileTableName(stc.getOwner(), stc.getName());
+            final String pathID = stc.getPathID(schemaName);
+            final String tableKey =
+                    schemaName + File.separator + pathID + File.separator + tableName;
             tableKeysBySource.put(sourceKey(stc.getOwner(), stc.getName()), tableKey);
 
             tableFiles.computeIfAbsent(
@@ -333,9 +336,9 @@ public class LoadFileImporter extends OfflineImporter {
                                     mergeDir,
                                     config.getTargetFilePrefix(),
                                     schemaName,
-                                    stc.getName(),
+                                    tableName,
                                     config.getDataFileExt(),
-                                    stc.getPathID(schemaName),
+                                    pathID,
                                     stc));
 
             CurrentDataFileInfo es = tableFiles.get(tableKey);
