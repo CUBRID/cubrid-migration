@@ -137,6 +137,7 @@ class LoadFileImporterTest {
             when(config.targetIsXLSX()).thenReturn(true);
             when(config.getTargetFilePrefix()).thenReturn("tpch");
             when(config.getDataFileExt()).thenReturn(".xlsx");
+            when(config.getDataFileTableName(OWNER, TABLE)).thenReturn(TABLE);
 
             MigrationDirAndFilesManager files = mock(MigrationDirAndFilesManager.class);
             when(files.getMergeFilesDir()).thenReturn("merge");
