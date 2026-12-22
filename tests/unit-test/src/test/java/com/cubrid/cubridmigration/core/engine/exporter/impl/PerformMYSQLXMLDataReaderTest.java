@@ -218,6 +218,69 @@ class PerformMYSQLXMLDataReaderTest {
         assertThat(exported.get(0).getColumnValueMap()).containsEntry("col_b", "x");
     }
 
+    @Test
+    @DisplayName("a table is reported finished only after its last parsing task has run")
+    void endExportTable_waitsForTheLastParsingTask() throws Exception {
+        String xml =
+                "<mysqldump><database name='DB1'><table_structure name='shared'>"
+                        + "<field Field='col_a' Type='varchar(10)' Null='YES'/></table_structure>"
+                        + "<table_data name='shared'><row><field name='col_a'>x</field></row>"
+                        + "</table_data></database></mysqldump>";
+        MySQLXMLSchemaParser parser = new MySQLXMLSchemaParser();
+        SAXParserFactory.newInstance()
+                .newSAXParser()
+                .parse(new InputSource(new StringReader(xml)), parser);
+        MigrationConfiguration config = new MigrationConfiguration();
+        config.setSourceType("xml");
+        config.setSrcCatalog(parser.getCatalog(), true);
+
+        List<Runnable> queued = new ArrayList<>();
+        IRunnableExecutor executor = mock(IRunnableExecutor.class);
+        doAnswer(
+                        call -> {
+                            queued.add(call.getArgument(0, Runnable.class));
+                            return null;
+                        })
+                .when(executor)
+                .execute(any());
+        List<String> events = new ArrayList<>();
+        PerformMYSQLXMLDataReader reader = new PerformMYSQLXMLDataReader();
+        reader.setConfig(config);
+        reader.setExecutor(executor);
+        reader.setStatusManager(mock(MigrationStatusManager.class));
+        reader.setInvalidateChars(Collections.emptyList());
+        reader.setOneNewRecord(
+                new RecordExportedListener() {
+                    @Override
+                    public void processRecords(String tableName, List<Record> records) {}
+
+                    @Override
+                    public void startExportTable(String tableName) {}
+
+                    @Override
+                    public void endExportTable(String tableName) {}
+
+                    @Override
+                    public void processRecords(SourceEntryTableConfig table, List<Record> records) {
+                        events.add("rows " + table.getName());
+                    }
+
+                    @Override
+                    public void endExportTable(SourceEntryTableConfig table) {
+                        events.add("end " + table.getName());
+                    }
+                });
+
+        SAXParserFactory.newInstance()
+                .newSAXParser()
+                .parse(new InputSource(new StringReader(xml)), reader);
+
+        assertThat(events).isEmpty();
+        assertThat(queued).hasSize(1);
+        queued.get(0).run();
+        assertThat(events).containsExactly("rows shared", "end shared");
+    }
+
     private static SourceEntryTableConfig sourceTable(String owner, String name) {
         SourceEntryTableConfig table = new SourceEntryTableConfig();
         table.setOwner(owner);

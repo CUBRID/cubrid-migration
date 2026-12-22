@@ -46,6 +46,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * get column value from MYSQL XML file
@@ -78,6 +79,9 @@ public class PerformMYSQLXMLDataReader extends DefaultHandler {
     private String columName;
     private StringBuilder dataStr;
     private final Set<SourceEntryTableConfig> finishedTables = new HashSet<>();
+
+    private AtomicInteger openWork;
+
     private boolean parsingCompleted = false;
 
     public PerformMYSQLXMLDataReader() {}
@@ -106,7 +110,25 @@ public class PerformMYSQLXMLDataReader extends DefaultHandler {
 
     /** Create a new parsing task. */
     private void createNewTask() {
-        executor.execute(new XMLDataParsingTask(config, oneNewRecord, sourceTable, recordMapCache));
+        final SourceEntryTableConfig table = sourceTable;
+        final AtomicInteger work = openWork;
+        final Runnable task = new XMLDataParsingTask(config, oneNewRecord, table, recordMapCache);
+        work.incrementAndGet();
+        executor.execute(
+                () -> {
+                    try {
+                        task.run();
+                    } finally {
+                        finishWork(table, work);
+                    }
+                });
+    }
+
+    /** Reports the table finished when its element has ended and all its parsing tasks ran. */
+    private void finishWork(SourceEntryTableConfig table, AtomicInteger work) {
+        if (work.decrementAndGet() == 0) {
+            oneNewRecord.endExportTable(table);
+        }
     }
 
     /**
@@ -125,8 +147,9 @@ public class PerformMYSQLXMLDataReader extends DefaultHandler {
             if (CollectionUtils.isNotEmpty(recordMapCache)) {
                 createNewTask();
             }
-            oneNewRecord.endExportTable(sourceTable);
             finishedTables.add(sourceTable);
+            finishWork(sourceTable, openWork);
+            openWork = null;
             recordMapCache = null;
             sourceTable = null;
             if (finishedTables.size() == exportingDataTableCount) {
@@ -184,6 +207,7 @@ public class PerformMYSQLXMLDataReader extends DefaultHandler {
                 return;
             }
             sourceTable = st;
+            openWork = new AtomicInteger(1);
             recordMapCache = new ArrayList<List<String[]>>();
             oneNewRecord.startExportTable(st);
         } else if (TAG_ROW.equals(qName) && null != sourceTable) {
