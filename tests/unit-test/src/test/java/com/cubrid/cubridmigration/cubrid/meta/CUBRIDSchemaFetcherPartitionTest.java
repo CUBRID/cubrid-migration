@@ -190,12 +190,152 @@ class CUBRIDSchemaFetcherPartitionTest {
                 () -> assertThat(sameNamedTableInOtherSchema.getPartitionInfo()).isNull());
     }
 
+    @Test
+    @DisplayName("buildPartitions() quotes character LIST values in the partition DDL")
+    void buildPartitions_quotesCharacterListValuesInDdl() throws Exception {
+        CUBRIDSchemaFetcher fetcher = new CUBRIDSchemaFetcher();
+        Catalog catalog = createCatalog();
+        Schema schema = createSchema(TODO_SCHEMA_NAME);
+        Table table = createTable(TODO_TABLE_NAME, TODO_COLUMN_NAME, "VARCHAR");
+        catalog.addSchema(schema);
+        schema.addTable(table);
+
+        Connection conn = mockConnection(11, 2);
+        PreparedStatement stmt = mock(PreparedStatement.class);
+        ResultSet rs = mock(ResultSet.class);
+        when(conn.prepareStatement(anyString())).thenReturn(stmt);
+        when(stmt.executeQuery()).thenReturn(rs);
+        when(rs.next()).thenReturn(true, true, false);
+        when(rs.getString("class_name")).thenReturn(TODO_TABLE_NAME);
+        when(rs.getString("partition_type")).thenReturn("LIST");
+        when(rs.getString("partition_expr")).thenReturn(TODO_PARTITION_EXPR);
+        when(rs.getObject("partition_values"))
+                // Cast: an Object[] argument would otherwise be spread as thenReturn's varargs.
+                .thenReturn(
+                        (Object) new Object[] {"E", "NE"}, (Object) new Object[] {"W", "O'B,1"});
+        when(rs.getString("partition_name")).thenReturn("p_east", "p_west");
+
+        fetcher.buildPartitions(conn, catalog, schema, null);
+
+        PartitionInfo partitionInfo = table.getPartitionInfo();
+
+        assertAll(
+                () ->
+                        assertThat(partitionInfo.getPartitions().get(0).getPartitionDesc())
+                                .isEqualTo("'E','NE'"),
+                () ->
+                        assertThat(partitionInfo.getPartitions().get(1).getPartitionDesc())
+                                .isEqualTo("'W','O''B,1'"),
+                () ->
+                        assertThat(partitionInfo.getDDL())
+                                .contains("PARTITION p_east VALUES IN ('E','NE')")
+                                .contains("PARTITION p_west VALUES IN ('W','O''B,1')"));
+    }
+
+    @Test
+    @DisplayName("buildPartitions() keeps numeric LIST values unquoted")
+    void buildPartitions_keepsNumericListValuesUnquoted() throws Exception {
+        CUBRIDSchemaFetcher fetcher = new CUBRIDSchemaFetcher();
+        Catalog catalog = createCatalog();
+        Schema schema = createSchema(TODO_SCHEMA_NAME);
+        Table table = createTable(TODO_TABLE_NAME, TODO_COLUMN_NAME, TODO_COLUMN_TYPE);
+        catalog.addSchema(schema);
+        schema.addTable(table);
+
+        Connection conn = mockConnection(11, 2);
+        PreparedStatement stmt = mock(PreparedStatement.class);
+        ResultSet rs = mock(ResultSet.class);
+        when(conn.prepareStatement(anyString())).thenReturn(stmt);
+        when(stmt.executeQuery()).thenReturn(rs);
+        when(rs.next()).thenReturn(true, false);
+        when(rs.getString("class_name")).thenReturn(TODO_TABLE_NAME);
+        when(rs.getString("partition_type")).thenReturn("LIST");
+        when(rs.getString("partition_expr")).thenReturn(TODO_PARTITION_EXPR);
+        when(rs.getObject("partition_values")).thenReturn(new Object[] {1, 2, 3});
+        when(rs.getString("partition_name")).thenReturn("p_low");
+
+        fetcher.buildPartitions(conn, catalog, schema, null);
+
+        assertThat(table.getPartitionInfo().getDDL()).contains("PARTITION p_low VALUES IN (1,2,3)");
+    }
+
+    @Test
+    @DisplayName("buildPartitions() quotes character and date RANGE bounds, MAXVALUE stays bare")
+    void buildPartitions_quotesCharacterAndDateRangeBounds() throws Exception {
+        CUBRIDSchemaFetcher fetcher = new CUBRIDSchemaFetcher();
+        Catalog catalog = createCatalog();
+        Schema schema = createSchema(TODO_SCHEMA_NAME);
+        Table table = createTable(TODO_TABLE_NAME, TODO_COLUMN_NAME, "VARCHAR");
+        catalog.addSchema(schema);
+        schema.addTable(table);
+
+        Connection conn = mockConnection(11, 2);
+        PreparedStatement stmt = mock(PreparedStatement.class);
+        ResultSet rs = mock(ResultSet.class);
+        when(conn.prepareStatement(anyString())).thenReturn(stmt);
+        when(stmt.executeQuery()).thenReturn(rs);
+        when(rs.next()).thenReturn(true, true, true, false);
+        when(rs.getString("class_name")).thenReturn(TODO_TABLE_NAME);
+        when(rs.getString("partition_type")).thenReturn("RANGE");
+        when(rs.getString("partition_expr")).thenReturn(TODO_PARTITION_EXPR);
+        // Cast: an Object[] argument would otherwise be spread as thenReturn's varargs.
+        when(rs.getObject("partition_values"))
+                .thenReturn(
+                        (Object) new Object[] {null, "M"},
+                        (Object) new Object[] {"M", java.sql.Date.valueOf("2025-01-01")},
+                        (Object) new Object[] {java.sql.Date.valueOf("2025-01-01"), null});
+        when(rs.getString("partition_name")).thenReturn("p_a", "p_b", "p_max");
+
+        fetcher.buildPartitions(conn, catalog, schema, null);
+
+        PartitionInfo partitionInfo = table.getPartitionInfo();
+
+        assertAll(
+                () ->
+                        assertThat(partitionInfo.getPartitions().get(0).getPartitionDesc())
+                                .isEqualTo("'M'"),
+                () ->
+                        assertThat(partitionInfo.getPartitions().get(1).getPartitionDesc())
+                                .isEqualTo("'2025-01-01'"),
+                () ->
+                        assertThat(partitionInfo.getPartitions().get(2).getPartitionDesc())
+                                .isEqualTo("MAXVALUE"),
+                () ->
+                        assertThat(partitionInfo.getDDL())
+                                .contains("PARTITION \"p_a\" VALUES LESS THAN ('M')")
+                                .contains("PARTITION \"p_max\" VALUES LESS THAN MAXVALUE"));
+    }
+
+    @Test
+    @DisplayName("toPartitionValueLiteral() quotes strings and date/time values, not numbers")
+    void toPartitionValueLiteral_quotesOnlyCharacterAndTemporalValues() {
+        assertAll(
+                () -> assertThat(CUBRIDSchemaFetcher.toPartitionValueLiteral("E")).isEqualTo("'E'"),
+                () ->
+                        assertThat(CUBRIDSchemaFetcher.toPartitionValueLiteral("it's"))
+                                .isEqualTo("'it''s'"),
+                () ->
+                        assertThat(
+                                        CUBRIDSchemaFetcher.toPartitionValueLiteral(
+                                                java.sql.Date.valueOf("2025-01-01")))
+                                .isEqualTo("'2025-01-01'"),
+                () -> assertThat(CUBRIDSchemaFetcher.toPartitionValueLiteral(7)).isEqualTo("7"),
+                () ->
+                        assertThat(
+                                        CUBRIDSchemaFetcher.toPartitionValueLiteral(
+                                                new java.math.BigDecimal("1.50")))
+                                .isEqualTo("1.50"),
+                () ->
+                        assertThat(CUBRIDSchemaFetcher.toPartitionValueLiteral(null))
+                                .isEqualTo("null"));
+    }
+
     private static void stubPartitionRow(ResultSet rs, String tableName) throws Exception {
         when(rs.next()).thenReturn(true, false);
         when(rs.getString("class_name")).thenReturn(tableName);
         when(rs.getString("partition_type")).thenReturn(TODO_PARTITION_METHOD);
         when(rs.getString("partition_expr")).thenReturn(TODO_PARTITION_EXPR);
-        when(rs.getObject("partition_values")).thenReturn(new Object[] {"0", "2000"});
+        when(rs.getObject("partition_values")).thenReturn(new Object[] {0, 2000});
         when(rs.getString("partition_name")).thenReturn(TODO_PARTITION_NAME);
     }
 

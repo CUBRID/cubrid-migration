@@ -493,7 +493,7 @@ class CUBRIDSchemaFetcherTest {
         when(rs.getString("class_name")).thenReturn(tableName);
         when(rs.getString("partition_type")).thenReturn(PARTITION_METHOD);
         when(rs.getString("partition_expr")).thenReturn(PARTITION_EXPR);
-        when(rs.getObject("partition_values")).thenReturn(new Object[] {"0", "2000"});
+        when(rs.getObject("partition_values")).thenReturn(new Object[] {0, 2000});
         when(rs.getString("partition_name")).thenReturn(PARTITION_NAME);
     }
 
