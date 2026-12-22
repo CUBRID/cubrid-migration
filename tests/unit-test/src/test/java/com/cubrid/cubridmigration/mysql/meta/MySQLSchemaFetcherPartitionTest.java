@@ -146,11 +146,13 @@ class MySQLSchemaFetcherPartitionTest {
     @CsvSource(
             delimiter = '|',
             value = {
-                // HASH/KEY end with the partition count, which must survive.
+                // HASH ends with the partition count, which must survive.
                 "HASH|PARTITION BY HASH (`id`) PARTITIONS 4",
                 // LIST/RANGE end with the closing parenthesis of the partition list.
-                "LIST|PARTITION BY LIST (`region_code`) (PARTITION p_east VALUES IN (1,2) ENGINE = InnoDB,  PARTITION p_west VALUES IN (3,4) ENGINE = InnoDB)",
-                "RANGE|PARTITION BY RANGE (`id`) (PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB)",
+                "LIST|PARTITION BY LIST (`region_code`) (PARTITION p_east VALUES IN (1,2) ENGINE ="
+                        + " InnoDB,  PARTITION p_west VALUES IN (3,4) ENGINE = InnoDB)",
+                "RANGE|PARTITION BY RANGE (`id`) (PARTITION p0 VALUES LESS THAN (10) ENGINE ="
+                        + " InnoDB)",
             })
     void getSourcePartitionDDL_stripsCommentWrapper(String kind, String clause) {
         MySQLSchemaFetcher fetcher = new MySQLSchemaFetcher();
