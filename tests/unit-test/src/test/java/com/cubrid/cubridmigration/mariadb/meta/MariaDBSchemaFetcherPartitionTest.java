@@ -46,6 +46,8 @@ import com.cubrid.cubridmigration.core.dbtype.DatabaseType;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -137,6 +139,44 @@ class MariaDBSchemaFetcherPartitionTest {
                         assertThat(partitionInfo.getPartitions().get(0).getPartitionName())
                                 .isEqualTo(TODO_PARTITION_NAME),
                 () -> assertThat(partitionInfo.getDDL()).contains("PARTITION BY RANGE"));
+    }
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @DisplayName("the partition clause is kept whole, with no trailing characters cut off")
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                // HASH ends with the partition count, which must survive.
+                "HASH|PARTITION BY HASH (`id`) PARTITIONS 4",
+                // LIST/RANGE end with the closing parenthesis of the partition list.
+                "LIST|PARTITION BY LIST (`region_code`) (PARTITION `p_east` VALUES IN (1,2), "
+                        + " PARTITION `p_west` VALUES IN (3,4))",
+                "RANGE|PARTITION BY RANGE (`id`) (PARTITION `p0` VALUES LESS THAN (10),  PARTITION"
+                        + " `p1` VALUES LESS THAN MAXVALUE)",
+            })
+    void getSourcePartitionDDL_keepsClauseWhole(String kind, String clause) {
+        MariaDBSchemaFetcher fetcher = new MariaDBSchemaFetcher();
+        Table table = createTable(TODO_TABLE_NAME, TODO_COLUMN_NAME, TODO_COLUMN_TYPE);
+        // MariaDB prints the clause without a /*!...*/ wrapper and without a trailing newline
+        table.setDDL(
+                "CREATE TABLE `t` (`id` int(11)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4\n "
+                        + clause);
+
+        assertThat(fetcher.getSourcePartitionDDL(table)).isEqualTo(clause);
+    }
+
+    @Test
+    @DisplayName("getSourcePartitionDDL() strips a /*...*/ wrapper when one is present")
+    void getSourcePartitionDDL_stripsCommentWrapper() {
+        MariaDBSchemaFetcher fetcher = new MariaDBSchemaFetcher();
+        Table table = createTable(TODO_TABLE_NAME, TODO_COLUMN_NAME, TODO_COLUMN_TYPE);
+        table.setDDL(
+                "CREATE TABLE `t` (`id` int(11))\n"
+                        + "/*!50100 PARTITION BY HASH (`id`)\n"
+                        + "PARTITIONS 4 */");
+
+        assertThat(fetcher.getSourcePartitionDDL(table))
+                .isEqualTo("PARTITION BY HASH (`id`)\nPARTITIONS 4");
     }
 
     @Test
