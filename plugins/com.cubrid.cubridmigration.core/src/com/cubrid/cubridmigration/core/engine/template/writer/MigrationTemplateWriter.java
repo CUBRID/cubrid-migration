@@ -46,6 +46,7 @@ import com.cubrid.cubridmigration.core.engine.template.writer.node.TargetNodeWri
 import org.slf4j.Logger;
 
 import java.io.FileOutputStream;
+import java.io.OutputStream;
 
 import javax.xml.stream.XMLOutputFactory;
 import javax.xml.stream.XMLStreamException;
@@ -65,39 +66,45 @@ public final class MigrationTemplateWriter {
     private MigrationTemplateWriter() {}
 
     public static void save(MigrationConfiguration config, String fileName, boolean saveSchema) {
-        XMLStreamWriter writer = null;
-        try {
-            XMLOutputFactory factory = XMLOutputFactory.newInstance();
-            writer =
-                    new IndentingXMLStreamWriter(
-                            factory.createXMLStreamWriter(
-                                    new FileOutputStream(fileName), UTF_8.name()));
+        // XMLStreamWriter.close() does not close the underlying stream, so it is closed here.
+        try (OutputStream out = new FileOutputStream(fileName)) {
+            XMLStreamWriter writer = null;
+            try {
+                XMLOutputFactory factory = XMLOutputFactory.newInstance();
+                writer =
+                        new IndentingXMLStreamWriter(
+                                factory.createXMLStreamWriter(out, UTF_8.name()));
 
-            writer.writeStartDocument(UTF_8.name(), "1.0");
-            writer.writeStartElement(TAG_MIGRATION);
-            writer.writeAttribute(ATTR_NAME, config.getName());
-            writer.writeAttribute(ATTR_VERSION, "11.1.0");
-            writer.writeAttribute(ATTR_WIZARD_START_DATE_TIME, config.getWizardStartDateTime());
+                writer.writeStartDocument(UTF_8.name(), "1.0");
+                writer.writeStartElement(TAG_MIGRATION);
+                writer.writeAttribute(ATTR_NAME, config.getName());
+                writer.writeAttribute(ATTR_VERSION, "11.1.0");
+                writer.writeAttribute(ATTR_WIZARD_START_DATE_TIME, config.getWizardStartDateTime());
 
-            new ConnectionsNodeWriter().write(writer, config);
-            new SchemasNodeWriter().write(writer, config);
-            new TargetFileRepositoryNodeWriter().write(writer, config);
-            new SourceNodeWriter().write(writer, config, saveSchema);
-            new TargetNodeWriter().write(writer, config);
-            new ParametersNodeWriter().write(writer, config);
+                new ConnectionsNodeWriter().write(writer, config);
+                new SchemasNodeWriter().write(writer, config);
+                new TargetFileRepositoryNodeWriter().write(writer, config);
+                new SourceNodeWriter().write(writer, config, saveSchema);
+                new TargetNodeWriter().write(writer, config);
+                new ParametersNodeWriter().write(writer, config);
 
-            writer.writeEndElement(); // </migration>
-            writer.writeEndDocument();
+                writer.writeEndElement(); // </migration>
+                writer.writeEndDocument();
+            } finally {
+                close(writer);
+            }
         } catch (Exception e) {
             log.error("Failed to save migration script to file: " + fileName, e);
             throw new ErrorMigrationTemplateException("Failed to save migration script.", e);
-        } finally {
-            if (writer != null) {
-                try {
-                    writer.close();
-                } catch (XMLStreamException e) {
-                    log.error("Error closing XMLStreamWriter", e);
-                }
+        }
+    }
+
+    private static void close(XMLStreamWriter writer) {
+        if (writer != null) {
+            try {
+                writer.close();
+            } catch (XMLStreamException e) {
+                log.error("Error closing XMLStreamWriter", e);
             }
         }
     }
