@@ -57,15 +57,19 @@ import java.io.IOException;
 public class ShowTextDialog extends TrayDialog {
 
     private static final int SAVE_ID = 10;
+    private final String title;
     private final String failedLog;
 
     /**
      * Create the dialog
      *
      * @param parentShell
+     * @param title window title
+     * @param failedLog text to show
      */
-    public ShowTextDialog(Shell parentShell, String failedLog) {
+    public ShowTextDialog(Shell parentShell, String title, String failedLog) {
         super(parentShell);
+        this.title = title;
         this.failedLog = failedLog;
     }
 
@@ -124,7 +128,7 @@ public class ShowTextDialog extends TrayDialog {
      */
     protected void configureShell(Shell newShell) {
         super.configureShell(newShell);
-        newShell.setText(Messages.ddlDialogShellText);
+        newShell.setText(title);
     }
 
     /**
