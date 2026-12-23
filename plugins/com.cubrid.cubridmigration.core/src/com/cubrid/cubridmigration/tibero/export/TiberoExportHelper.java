@@ -111,34 +111,22 @@ public class TiberoExportHelper extends DBExportHelper {
     }
 
     /**
-     * Retrieves the sql with page condition
+     * Returns the SQL unchanged: a Tibero source is read by one statement, never page by page.
+     *
+     * <p>A {@code ROWNUM} window over a query without {@code ORDER BY} is not deterministic. Every
+     * page is a separate execution whose plan may differ (the {@code ROWNUM <= n} limit changes
+     * it), so pages overlap and leave gaps: rows are exported twice or not at all while the
+     * migration still reports success. {@link #isPagingSupported()} is therefore left {@code
+     * false}, and the single statement streams every row it matches exactly once.
      *
      * @param sql to be change
      * @param rows per-page
      * @param exportedRecords start position
      * @param pk table's primary key
-     * @return SQL
+     * @return the SQL as it was passed in
      */
     public String getPagedSelectSQL(String sql, long rows, long exportedRecords, PK pk) {
-        String cleanSql = sql.trim();
-        long endRow = exportedRecords + rows;
-        StringBuilder buf = new StringBuilder(cleanSql.length() + 128);
-        buf.append("SELECT * FROM (SELECT CMT_PAGED_.*, ROWNUM CMT_ROWNUM FROM (");
-        buf.append(cleanSql);
-        buf.append(") CMT_PAGED_ WHERE ROWNUM <= ").append(endRow);
-        buf.append(") WHERE CMT_ROWNUM > ").append(exportedRecords);
-        return buf.toString();
-    }
-
-    /**
-     * {@link #getPagedSelectSQL} wraps the query in a {@code ROWNUM} page window, so the export
-     * loop may fetch Tibero tables page by page.
-     *
-     * @return true
-     */
-    @Override
-    public boolean isPagingSupported() {
-        return true;
+        return sql;
     }
 
     /**
