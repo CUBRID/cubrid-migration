@@ -346,7 +346,8 @@ public class LoadFileImporter extends OfflineImporter {
                 // Full name will be changed.
                 es.nextFile();
                 if (config.targetIsXLSX()) {
-                    flushAndCloseXlsx(prevFile);
+                    // Queue the save behind the file's merges, which may not have run yet.
+                    cmTaskService.execute(() -> flushAndCloseXlsx(prevFile));
                 }
             }
             final String fileTableFullName = es.fileTableFullName;
