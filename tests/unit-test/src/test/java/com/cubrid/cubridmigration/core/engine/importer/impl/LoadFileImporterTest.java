@@ -213,6 +213,19 @@ class LoadFileImporterTest {
     }
 
     @Test
+    @DisplayName("a last batch that fails to merge still leaves the earlier rows saved")
+    void handleDataFile_lastBatchFails_savesTheEarlierXlsxRows(@TempDir Path dir) throws Exception {
+        Fixture fixture = new Fixture(dir.toString(), ".xlsx", 2);
+        fixture.importBatch(fixture.table, xlsx(dir, "1a"), 1);
+        fixture.importBatch(fixture.table, dir.resolve("missing.xlsx"), 1);
+        fixture.status.setExpFinished(OWNER, TABLE);
+
+        fixture.runMergeTasks();
+
+        assertThat(readXlsx(fixture.part(OWNER, TABLE, ""))).containsExactly("1a");
+    }
+
+    @Test
     @DisplayName("a split XLS table keeps its rows and never goes through the XLSX save")
     void handleDataFile_xlsTarget_keepsRowsOfEveryPartWithoutXlsxSave(@TempDir Path dir)
             throws Exception {
