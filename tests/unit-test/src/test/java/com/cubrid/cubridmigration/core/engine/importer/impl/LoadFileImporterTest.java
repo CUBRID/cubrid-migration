@@ -45,6 +45,9 @@ import com.cubrid.cubridmigration.core.engine.MigrationDirAndFilesManager;
 import com.cubrid.cubridmigration.core.engine.MigrationStatusManager;
 import com.cubrid.cubridmigration.core.engine.config.MigrationConfiguration;
 import com.cubrid.cubridmigration.core.engine.config.SourceEntryTableConfig;
+import com.cubrid.cubridmigration.core.engine.event.MigrationErrorEvent;
+import com.cubrid.cubridmigration.core.engine.event.MigrationEvent;
+import com.cubrid.cubridmigration.core.engine.exception.BreakMigrationException;
 import com.cubrid.cubridmigration.core.engine.executors.IRunnableExecutor;
 
 import jxl.Cell;
@@ -226,6 +229,56 @@ class LoadFileImporterTest {
     }
 
     @Test
+    @DisplayName("a full XLSX file that cannot be saved is reported as a fatal error")
+    void flushAndCloseXlsx_splitFileSaveFails_reportsFatalError(@TempDir Path dir)
+            throws Exception {
+        Fixture fixture = new Fixture(dir.toString(), ".xlsx", 1);
+        blockSave(fixture.part(OWNER, TABLE, ""));
+        fixture.importBatch(fixture.table, xlsx(dir, "1a"), 1);
+        fixture.importBatch(fixture.table, xlsx(dir, "2a"), 1);
+        fixture.status.setExpFinished(OWNER, TABLE);
+
+        fixture.runMergeTasks();
+
+        assertSaveFailureReportedOnce(fixture);
+        assertThat(readXlsx(fixture.part(OWNER, TABLE, "_2"))).containsExactly("2a");
+    }
+
+    @Test
+    @DisplayName("the last XLSX file of a table that cannot be saved is reported as a fatal error")
+    void flushAndCloseXlsx_lastFileSaveFails_reportsFatalError(@TempDir Path dir) throws Exception {
+        Fixture fixture = new Fixture(dir.toString(), ".xlsx", 1);
+        blockSave(fixture.part(OWNER, TABLE, ""));
+        fixture.importBatch(fixture.table, xlsx(dir, "1a"), 1);
+        fixture.status.setExpFinished(OWNER, TABLE);
+
+        fixture.runMergeTasks();
+
+        assertSaveFailureReportedOnce(fixture);
+        // The batch itself was merged, so it must not be counted a second time as a failed one.
+        assertThat(fixture.status.getImpCount(OWNER, TABLE)).isEqualTo(1);
+    }
+
+    /** A folder at the file's path makes writing the file fail on every platform. */
+    private static void blockSave(String file) throws IOException {
+        Files.createDirectories(Paths.get(file));
+    }
+
+    private static void assertSaveFailureReportedOnce(Fixture fixture) {
+        List<MigrationErrorEvent> errors = new ArrayList<MigrationErrorEvent>();
+        for (MigrationEvent event : fixture.events) {
+            if (event instanceof MigrationErrorEvent) {
+                errors.add((MigrationErrorEvent) event);
+            }
+        }
+        assertThat(errors).hasSize(1);
+        assertThat(errors.get(0).isFatalError()).isTrue();
+        assertThat(errors.get(0).getError())
+                .isInstanceOf(BreakMigrationException.class)
+                .hasRootCauseInstanceOf(IOException.class);
+    }
+
+    @Test
     @DisplayName("a split XLS table keeps its rows and never goes through the XLSX save")
     void handleDataFile_xlsTarget_keepsRowsOfEveryPartWithoutXlsxSave(@TempDir Path dir)
             throws Exception {
@@ -306,6 +359,9 @@ class LoadFileImporterTest {
         final SourceEntryTableConfig table = createTable(OWNER, TABLE);
         final RecordingImporter importer;
 
+        /** Every event the importer raised, in order. */
+        final List<MigrationEvent> events = new ArrayList<MigrationEvent>();
+
         /** Merge tasks in submission order; like the real queue, they run later than submitted. */
         private final Queue<Runnable> mergeTasks = new ArrayDeque<Runnable>();
 
@@ -344,7 +400,11 @@ class LoadFileImporterTest {
                     .when(mergeExecutor)
                     .execute(any(Runnable.class));
             when(context.getMergeTaskExe()).thenReturn(mergeExecutor);
-            when(context.getEventsHandler()).thenReturn(mock(IMigrationEventHandler.class));
+            IMigrationEventHandler eventHandler = mock(IMigrationEventHandler.class);
+            doAnswer(invocation -> events.add(invocation.getArgument(0)))
+                    .when(eventHandler)
+                    .handleEvent(any(MigrationEvent.class));
+            when(context.getEventsHandler()).thenReturn(eventHandler);
             importer = new RecordingImporter(context);
         }
 
