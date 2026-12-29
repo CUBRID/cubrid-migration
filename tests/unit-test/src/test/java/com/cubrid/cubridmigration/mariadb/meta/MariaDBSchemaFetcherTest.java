@@ -279,20 +279,16 @@ class MariaDBSchemaFetcherTest {
         assertThat(FETCHER.isSupportPartitionVersion(version)).isEqualTo(expected);
     }
 
-    // DEFECT: the clause is cut two characters short of the end of the DDL, so the closing
-    // parentheses are lost. AbstractJDBCSchemaFetcher takes the same clause to the end of the
-    // string, and this override is the only place the two differ
-    // - see MariaDBSchemaFetcher.getSourcePartitionDDL()
     @Test
-    @DisplayName("getSourcePartitionDDL() drops the last two characters of the clause")
-    void getSourcePartitionDDL_dropsTheLastTwoCharacters() {
+    @DisplayName("getSourcePartitionDDL() keeps the closing parentheses of the clause")
+    void getSourcePartitionDDL_keepsClosingParentheses() {
         Table table = createTable("orders", "a", "int");
         table.setDDL(
                 "CREATE TABLE orders (a INT) PARTITION BY RANGE (a) (PARTITION p0 VALUES LESS"
                         + " THAN (10))");
 
         assertThat(FETCHER.getSourcePartitionDDL(table))
-                .isEqualTo("PARTITION BY RANGE (a) (PARTITION p0 VALUES LESS THAN (10");
+                .isEqualTo("PARTITION BY RANGE (a) (PARTITION p0 VALUES LESS THAN (10))");
     }
 
     @Test
