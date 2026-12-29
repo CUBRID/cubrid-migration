@@ -246,7 +246,12 @@ class Data2StrTranslatorTest {
         @TempDir Path dir;
 
         private Data2StrTranslator translatorFor(int destType) {
+            return translatorFor(destType, "");
+        }
+
+        private Data2StrTranslator translatorFor(int destType, String lobRootPath) {
             MigrationConfiguration config = new MigrationConfiguration();
+            config.setTargetLOBRootPath(lobRootPath);
             return new Data2StrTranslator(
                     dir.toString(), config, new MigrationDirAndFilesManager(config), destType);
         }
@@ -359,6 +364,33 @@ class Data2StrTranslatorTest {
             assertAll(
                     () -> assertThat(lobFiles).containsExactly(written.get(0).toString()),
                     () -> assertThat(result).isEqualTo(function + "('file:" + path + "')"));
+        }
+
+        @ParameterizedTest(name = "[{index}] {0}, root path {2} -> {1}({3}...)")
+        @DisplayName("local SQL reads the LOB file from the LOB files' root path when it is set")
+        @CsvSource({
+            "blob, BLOB_FROM_FILE, /srv/cubrid,   /srv/cubrid/lob/",
+            "clob, CLOB_FROM_FILE, /srv/cubrid,   /srv/cubrid/lob/",
+            "blob, BLOB_FROM_FILE, C:\\srv\\cubrid, C:/srv/cubrid/lob/",
+            // The path is a SQL string literal, so a quote in it is doubled.
+            "blob, BLOB_FROM_FILE, /srv/o'brien/, /srv/o''brien/lob/",
+        })
+        void localSqlLobWithRootPath_readsTheFileFromTheRootPath(
+                String dataType, String function, String lobRootPath, String expectedLobDir)
+                throws Exception {
+            Object value = "blob".equals(dataType) ? new byte[] {1, 2, 3} : "abc";
+
+            String result =
+                    translatorFor(MigrationConfiguration.DEST_SQL, lobRootPath)
+                            .stringValueOf(value, lobColumn(dataType), new ArrayList<>());
+
+            // The file itself still goes to the local output folder, under the same lob/ path.
+            List<Path> written = lobFilesOnDisk();
+            assertThat(written).hasSize(1);
+            String relativePath =
+                    dir.resolve("lob").relativize(written.get(0)).toString().replace('\\', '/');
+            assertThat(result)
+                    .isEqualTo(function + "('file:" + expectedLobDir + relativePath + "')");
         }
 
         @ParameterizedTest(name = "[{index}] {0}, online -> {1}...")

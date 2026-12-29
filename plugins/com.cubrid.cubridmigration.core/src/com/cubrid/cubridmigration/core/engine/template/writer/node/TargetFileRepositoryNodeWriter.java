@@ -74,7 +74,7 @@ public class TargetFileRepositoryNodeWriter {
                             ? ""
                             : String.valueOf(config.getCsvSettings().getEscapeChar()));
         }
-        if (config.targetIsDBDump()) {
+        if (config.targetIsDBDump() || config.targetIsSQL()) {
             writer.writeAttribute(ATTR_LOB_ROOT_DIR, config.getTargetLOBRootPath());
         }
     }

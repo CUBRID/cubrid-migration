@@ -599,8 +599,8 @@ public class SelectDestinationPage extends MigrationWizardPage {
                 targetFileTimezoneCombo.setText(config.getTargetFileTimeZone());
             }
             cboCharset.setText(config.getTargetCharSet());
-            lblLobPath.setVisible(config.targetIsDBDump());
-            txtLobPath.setVisible(config.targetIsDBDump());
+            lblLobPath.setVisible(oneToneF);
+            txtLobPath.setVisible(oneToneF);
             if (config.getTargetLOBRootPath() != null) {
                 txtLobPath.setText(config.getTargetLOBRootPath());
             }
@@ -622,11 +622,9 @@ public class SelectDestinationPage extends MigrationWizardPage {
          */
         public boolean save() {
             MigrationConfiguration config = getMigrationWizard().getMigrationConfig();
-            if (config.targetIsDBDump()) {
+            if (config.targetIsDBDump() || config.targetIsSQL()) {
                 config.setOneTableOneFile(btnOneTableOneFile.getSelection());
                 config.setTargetLOBRootPath(txtLobPath.getText());
-            } else if (config.targetIsSQL()) {
-                config.setOneTableOneFile(btnOneTableOneFile.getSelection());
             } else {
                 config.setOneTableOneFile(true);
             }

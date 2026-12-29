@@ -112,6 +112,7 @@ public class Data2StrTranslator implements IData2StrTranslator {
 
     private final int targetDataFileFormat;
     private final MigrationDirAndFilesManager dirAndFilesManager;
+    private final MigrationConfiguration config;
 
     public Data2StrTranslator(
             String dataFilePath,
@@ -121,6 +122,7 @@ public class Data2StrTranslator implements IData2StrTranslator {
         this.lobFilePath = dataFilePath;
         this.targetDataFileFormat = targetDataFileFormat;
         this.dirAndFilesManager = dirAndFilesManager;
+        this.config = config;
         // Initialize formaters mapping
         formaters.put(DataTypeConstant.CUBRID_DT_MONETARY, new IntegerToCUBRIDString());
         formaters.put(DataTypeConstant.CUBRID_DT_INTEGER, new IntegerToCUBRIDString());
@@ -471,7 +473,14 @@ public class Data2StrTranslator implements IData2StrTranslator {
 
             lobFiles.add(blobFilePath);
             if (targetDataFileFormat == MigrationConfiguration.DEST_SQL) {
-                return lobFromFile("BLOB_FROM_FILE", blobFilePath);
+                return lobFromFile(
+                        "BLOB_FROM_FILE",
+                        blobFilePath,
+                        getLobTableDir(schemaName, tableName)
+                                + "/"
+                                + lobDirDepth
+                                + "/"
+                                + blobFileName);
             }
             return new StringBuffer(BLOB_HEADER)
                     .append(new File(blobFilePath).length())
@@ -535,7 +544,14 @@ public class Data2StrTranslator implements IData2StrTranslator {
 
             lobFiles.add(clobFilePath);
             if (targetDataFileFormat == MigrationConfiguration.DEST_SQL) {
-                return lobFromFile("CLOB_FROM_FILE", clobFilePath);
+                return lobFromFile(
+                        "CLOB_FROM_FILE",
+                        clobFilePath,
+                        getLobTableDir(schemaName, tableName)
+                                + "/"
+                                + lobDirDepth
+                                + "/"
+                                + clobFileName);
             }
 
             return new StringBuffer(CLOB_HEADER)
@@ -575,10 +591,16 @@ public class Data2StrTranslator implements IData2StrTranslator {
      *
      * @param function BLOB_FROM_FILE or CLOB_FROM_FILE
      * @param filePath LOB file path
+     * @param relativePath LOB file path under lob/
      * @return String
      */
-    private static String lobFromFile(String function, String filePath) {
-        String path = new File(filePath).getAbsolutePath().replace(File.separatorChar, '/');
+    private String lobFromFile(String function, String filePath, String relativePath) {
+        String lobRoot = config.getTargetLOBRootPath();
+        String path =
+                StringUtils.isBlank(lobRoot)
+                        ? new File(filePath).getAbsolutePath()
+                        : lobRoot.replace('\\', '/') + "lob/" + relativePath;
+        path = path.replace(File.separatorChar, '/');
         return function + "('file:" + path.replace("'", "''") + "')";
     }
 
