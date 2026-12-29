@@ -157,7 +157,7 @@ class MariaDBSchemaFetcherPartitionTest {
     void getSourcePartitionDDL_keepsClauseWhole(String kind, String clause) {
         MariaDBSchemaFetcher fetcher = new MariaDBSchemaFetcher();
         Table table = createTable(TODO_TABLE_NAME, TODO_COLUMN_NAME, TODO_COLUMN_TYPE);
-        // MariaDB prints the clause without a /*!...*/ wrapper and without a trailing newline
+        // MariaDB 10.2.3 and later print the clause without a /*!...*/ wrapper or trailing newline
         table.setDDL(
                 "CREATE TABLE `t` (`id` int(11)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4\n "
                         + clause);
