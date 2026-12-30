@@ -1206,6 +1206,21 @@ public final class CUBRIDSchemaFetcher extends AbstractJDBCSchemaFetcher {
     }
 
     /**
+     * Render one element of a RANGE/LIST partition value as a SQL literal. Character and date/time
+     * values must be quoted, otherwise the generated {@code VALUES LESS THAN (...)} / {@code VALUES
+     * IN (...)} is not valid SQL.
+     *
+     * @param value an element of {@code db_partition.partition_values}
+     * @return the SQL literal
+     */
+    static String toPartitionValueLiteral(Object value) {
+        if (value instanceof CharSequence || value instanceof java.util.Date) {
+            return "'" + String.valueOf(value).replace("'", "''") + "'";
+        }
+        return String.valueOf(value);
+    }
+
+    /**
      * build Partitions
      *
      * @param conn Connection
@@ -1226,15 +1241,19 @@ public final class CUBRIDSchemaFetcher extends AbstractJDBCSchemaFetcher {
             // schema regardless of its actual owner, so the query must stay unscoped there.
             boolean scopeByOwner = getDBVersion(conn) >= USERSCHEMA_VERSION;
 
+            // RANGE partitions must be declared in ascending order of their upper bounds.
+            // partition_values holds {lower, upper}, so sorting by it yields that order.
             String sql =
                     scopeByOwner
                             ? "SELECT p.class_name, p.partition_name, p.partition_class_name,"
                                     + " p.partition_type, p.partition_expr, p.partition_values"
                                     + " FROM db_partition p"
                                     + " WHERE p.owner_name = ?"
+                                    + " ORDER BY p.class_name, p.partition_values"
                             : "SELECT class_name, partition_name, partition_class_name,"
                                     + " partition_type, partition_expr, partition_values"
-                                    + " FROM db_partition";
+                                    + " FROM db_partition"
+                                    + " ORDER BY class_name, partition_values";
 
             stmt = conn.prepareStatement(sql);
             if (scopeByOwner) {
@@ -1261,19 +1280,15 @@ public final class CUBRIDSchemaFetcher extends AbstractJDBCSchemaFetcher {
                     }
                     Object[] array = (Object[]) partitionValues;
 
-                    partitionDesc = String.valueOf(array[array.length - 1]);
-                    if ("null".equals(partitionDesc)) {
-                        partitionDesc = "MAXVALUE";
-                    } else if (partitionDesc.matches("\\d\\d\\d\\d-\\d\\d-\\d\\d.*")) {
-                        // If value is data time type
-                        partitionDesc = "'" + partitionDesc + "'";
-                    }
+                    Object upperBound = array[array.length - 1];
+                    partitionDesc =
+                            upperBound == null ? "MAXVALUE" : toPartitionValueLiteral(upperBound);
                 } else if ("LIST".equals(partitionMethod)) {
                     Object[] array = (Object[]) partitionValues;
                     StringBuffer bf = new StringBuffer();
 
                     for (Object obj : array) {
-                        bf.append(",").append(String.valueOf(obj));
+                        bf.append(",").append(toPartitionValueLiteral(obj));
                     }
 
                     partitionDesc = bf.substring(1);
