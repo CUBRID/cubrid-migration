@@ -1241,15 +1241,19 @@ public final class CUBRIDSchemaFetcher extends AbstractJDBCSchemaFetcher {
             // schema regardless of its actual owner, so the query must stay unscoped there.
             boolean scopeByOwner = getDBVersion(conn) >= USERSCHEMA_VERSION;
 
+            // RANGE partitions must be declared in ascending order of their upper bounds.
+            // partition_values holds {lower, upper}, so sorting by it yields that order.
             String sql =
                     scopeByOwner
                             ? "SELECT p.class_name, p.partition_name, p.partition_class_name,"
                                     + " p.partition_type, p.partition_expr, p.partition_values"
                                     + " FROM db_partition p"
                                     + " WHERE p.owner_name = ?"
+                                    + " ORDER BY p.class_name, p.partition_values"
                             : "SELECT class_name, partition_name, partition_class_name,"
                                     + " partition_type, partition_expr, partition_values"
-                                    + " FROM db_partition";
+                                    + " FROM db_partition"
+                                    + " ORDER BY class_name, partition_values";
 
             stmt = conn.prepareStatement(sql);
             if (scopeByOwner) {

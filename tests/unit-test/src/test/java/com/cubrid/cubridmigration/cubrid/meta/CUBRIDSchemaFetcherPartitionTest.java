@@ -88,6 +88,9 @@ class CUBRIDSchemaFetcherPartitionTest {
 
         assertAll(
                 () -> assertThat(sqlCaptor.getValue()).contains("owner_name"),
+                () ->
+                        assertThat(sqlCaptor.getValue())
+                                .endsWith(" ORDER BY p.class_name, p.partition_values"),
                 () -> verify(stmt).setString(1, TODO_SCHEMA_NAME));
     }
 
@@ -113,6 +116,9 @@ class CUBRIDSchemaFetcherPartitionTest {
 
         assertAll(
                 () -> assertThat(sqlCaptor.getValue()).doesNotContain("owner_name"),
+                () ->
+                        assertThat(sqlCaptor.getValue())
+                                .endsWith(" ORDER BY class_name, partition_values"),
                 () -> verify(stmt, never()).setString(anyInt(), anyString()));
     }
 
