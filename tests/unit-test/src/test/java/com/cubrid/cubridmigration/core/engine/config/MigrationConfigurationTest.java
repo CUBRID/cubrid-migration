@@ -85,6 +85,22 @@ class MigrationConfigurationTest {
     @DisplayName("source selection lookup")
     class SourceSelectionLookup {
 
+        @Test
+        @DisplayName("an owner match wins over an owner-less config listed before it")
+        void ownerMatch_winsOverAnEarlierOwnerlessConfig() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            SourceEntryTableConfig ownerless = new SourceEntryTableConfig();
+            ownerless.setName("shared");
+            config.addExpEntryTableCfg(ownerless);
+            SourceEntryTableConfig db2 = new SourceEntryTableConfig();
+            db2.setOwner("DB2");
+            db2.setName("shared");
+            config.addExpEntryTableCfg(db2);
+
+            assertThat(config.getExpEntryTableCfg("DB2", "shared")).isSameAs(db2);
+            assertThat(config.getExpEntryTableCfg("DB1", "shared")).isSameAs(ownerless);
+        }
+
         @ParameterizedTest(name = "[{index}] {0}: schema={1} name={2} -> {3}")
         @DisplayName(
                 "an object is selected under one schema and name, and each kind decides for"
@@ -245,6 +261,57 @@ class MigrationConfigurationTest {
             MigrationConfiguration config = configWithOneTargetOfEachKind();
 
             assertThat(target(config, kind, null, name) != null).isEqualTo(found);
+        }
+
+        @Test
+        @DisplayName("column mapping resolves a shared target name under the selected owner")
+        void resolvesColumnUnderMappedTargetOwner() {
+            MigrationConfiguration config = configWithSharedTargetTables();
+            SourceColumnConfig column = mappedColumn("DB2");
+
+            assertThat(config.getTargetColumnSchema(column))
+                    .isSameAs(config.getTargetTableSchema("DB2", "shared").getColumnByName("col3"));
+            assertThat(config.getTargetColumnSchema(mappedColumn(null)))
+                    .isSameAs(config.getTargetTableSchema("shared").getColumnByName("col3"));
+            assertThat(config.getTargetColumnSchema(mappedColumn("missing"))).isNull();
+        }
+
+        @Test
+        @DisplayName("changeTarget renames the column under the selected owner only")
+        void changeTarget_renamesColumnUnderMappedTargetOwner() {
+            MigrationConfiguration config = configWithSharedTargetTables();
+            SourceColumnConfig column = mappedColumn("DB2");
+
+            config.changeTarget(column, "renamed");
+
+            assertThat(config.getTargetTableSchema("shared").getColumnByName("col3")).isNotNull();
+            assertThat(config.getTargetTableSchema("DB2", "shared").getColumnByName("renamed"))
+                    .isNotNull();
+        }
+
+        private MigrationConfiguration configWithSharedTargetTables() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.addTargetTableSchema(targetTable("", "shared", "col3"));
+            config.addTargetTableSchema(targetTable("DB2", "shared", "col3"));
+            return config;
+        }
+
+        private Table targetTable(String owner, String name, String columnName) {
+            Table table = new Table();
+            table.setOwner(owner);
+            table.setName(name);
+            Column column = new Column(table);
+            column.setName(columnName);
+            table.addColumn(column);
+            return table;
+        }
+
+        private SourceColumnConfig mappedColumn(String owner) {
+            SourceEntryTableConfig mapping = new SourceEntryTableConfig();
+            mapping.setTarget("shared");
+            mapping.setTargetOwner(owner);
+            mapping.addColumnConfig("source_col", "col3", true);
+            return mapping.getColumnConfig("source_col");
         }
 
         private Object target(
@@ -1691,6 +1758,51 @@ class MigrationConfigurationTest {
         }
 
         @Test
+        @DisplayName("a selected schema from a multi-database XML dump keeps its database owner")
+        void selectedSchemaFromMultiDatabaseXMLDump_keepsItsDatabaseOwner() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.setSourceType(MigrationConfiguration.XML);
+
+            Catalog fullCatalog = catalogOf(DatabaseType.MYSQL);
+            Schema db1 = fullCatalog.getSchemas().get(0);
+            db1.setName("DB1");
+            Table db1Table = new Table();
+            db1Table.setName("SHARED");
+            db1.addTable(db1Table);
+
+            Schema db2 = new Schema();
+            db2.setName("DB2");
+            Table db2Table = new Table();
+            db2Table.setName("SHARED");
+            db2.addTable(db2Table);
+            fullCatalog.addSchema(db2);
+            config.setOfflineFullSrcCatalog(fullCatalog);
+
+            Catalog selectedCatalog = new Catalog();
+            selectedCatalog.setName(fullCatalog.getName());
+            selectedCatalog.setDatabaseType(DatabaseType.MYSQL);
+            Schema selectedDb2 = new Schema();
+            selectedDb2.setName("DB2");
+            Table selectedDb2Table = new Table();
+            selectedDb2Table.setName("SHARED");
+            selectedDb2.addTable(selectedDb2Table);
+            selectedCatalog.addSchema(selectedDb2);
+
+            SourceEntryTableConfig db1Mapping = selectedTable("SHARED", true, false);
+            db1Mapping.setOwner("DB1");
+            config.addExpEntryTableCfg(db1Mapping);
+            SourceEntryTableConfig db2Mapping = selectedTable("SHARED", true, false);
+            db2Mapping.setOwner("DB2");
+            config.addExpEntryTableCfg(db2Mapping);
+
+            config.setSrcCatalog(selectedCatalog, false);
+
+            assertThat(config.getExpEntryTableCfg())
+                    .extracting(SourceTableConfig::getOwner, SourceTableConfig::getName)
+                    .containsExactly(tuple("DB2", "SHARED"));
+        }
+
+        @Test
         @DisplayName("a database with several schemas keeps them")
         void multiSchemaDatabase_keepsTheSchemaNames() {
             MigrationConfiguration config = new MigrationConfiguration();
@@ -1716,6 +1828,197 @@ class MigrationConfigurationTest {
                     .extracting(SourceTableConfig::getName, SourceTableConfig::getTarget)
                     .containsExactly(tuple("EMP", "emp"));
             assertThat(config.getTargetTableSchema()).hasSize(1);
+        }
+
+        @ParameterizedTest
+        @CsvSource({
+            "unload, false, db1_shared, db2_shared",
+            "cubrid, false, db1_shared, db2_shared",
+            "unload, true, shared, shared"
+        })
+        @DisplayName(
+                "same-named XML tables get database prefixes when the target has no user schemas")
+        void xmlTableTargetsRespectUserSchemas(
+                String destination, boolean addUserSchema, String db1Target, String db2Target) {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.setSourceType(MigrationConfiguration.XML);
+            config.setDestTypeName(destination);
+            config.setAddUserSchema(addUserSchema);
+            Catalog catalog = new Catalog();
+            catalog.setDatabaseType(DatabaseType.MYSQL);
+            addTableWithColumn(catalog, "DB1", "shared", "datetime");
+            addTableWithColumn(catalog, "DB2", "shared", "text");
+            Schema db1 = catalog.getSchemaByName("DB1");
+            db1.setTargetSchemaName("DB1");
+            catalog.getSchemaByName("DB2").setTargetSchemaName("DB2");
+            Table unique = new Table();
+            unique.setName("only_in_db1");
+            unique.setOwner("DB1");
+            db1.addTable(unique);
+
+            config.setSrcCatalog(catalog, true);
+
+            assertThat(config.getExpEntryTableCfg("DB1", "shared").getTarget())
+                    .isEqualTo(db1Target);
+            assertThat(config.getExpEntryTableCfg("DB2", "shared").getTarget())
+                    .isEqualTo(db2Target);
+            assertThat(config.getExpEntryTableCfg("DB1", "only_in_db1").getTarget())
+                    .isEqualTo("only_in_db1");
+            assertThat(config.getTargetTableSchema())
+                    .extracting(Table::getOwner, Table::getName)
+                    .containsExactlyInAnyOrder(
+                            tuple("DB1", db1Target),
+                            tuple("DB2", db2Target),
+                            tuple("DB1", "only_in_db1"));
+        }
+
+        @Test
+        @DisplayName(
+                "prefixed XML table name does not overwrite an existing table with the same name")
+        void xmlTableTargets_avoidCollidingWithExistingPrefixedTable() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.setSourceType(MigrationConfiguration.XML);
+            config.setDestTypeName("unload");
+            config.setAddUserSchema(false);
+
+            Catalog catalog = new Catalog();
+            catalog.setDatabaseType(DatabaseType.MYSQL);
+            addTableWithColumn(catalog, "DB1", "shared", "col_shared", "datetime");
+            addTableWithColumn(catalog, "DB1", "db1_shared", "col_existing", "text");
+            addTableWithColumn(catalog, "DB2", "shared", "col_db2", "datetime");
+            catalog.getSchemaByName("DB1").setTargetSchemaName("DB1");
+            catalog.getSchemaByName("DB2").setTargetSchemaName("DB2");
+
+            config.setSrcCatalog(catalog, true);
+
+            assertThat(config.getExpEntryTableCfg("DB1", "shared").getTarget())
+                    .isEqualTo("db1_shared");
+            assertThat(config.getExpEntryTableCfg("DB1", "db1_shared").getTarget())
+                    .isEqualTo("db1_db1_shared");
+            assertThat(config.getExpEntryTableCfg("DB2", "shared").getTarget())
+                    .isEqualTo("db2_shared");
+            assertThat(config.getTargetTableSchema())
+                    .extracting(
+                            Table::getOwner, Table::getName, t -> t.getColumns().get(0).getName())
+                    .containsExactlyInAnyOrder(
+                            tuple("DB1", "db1_shared", "col_shared"),
+                            tuple("DB1", "db1_db1_shared", "col_existing"),
+                            tuple("DB2", "db2_shared", "col_db2"));
+        }
+
+        @Test
+        @DisplayName(
+                "multi-level prefixed XML table collisions fall back to a unique numeric suffix")
+        void xmlTableTargets_appendNumericSuffixWhenPrefixedNamesStillCollide() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.setSourceType(MigrationConfiguration.XML);
+            config.setDestTypeName("unload");
+            config.setAddUserSchema(false);
+
+            Catalog catalog = new Catalog();
+            catalog.setDatabaseType(DatabaseType.MYSQL);
+            addTableWithColumn(catalog, "DB1", "shared", "col_shared", "datetime");
+            addTableWithColumn(catalog, "DB1", "db1_shared", "col_prefixed", "text");
+            addTableWithColumn(catalog, "DB1", "db1_db1_shared", "col_double", "datetime");
+            addTableWithColumn(catalog, "DB2", "shared", "col_db2", "text");
+            catalog.getSchemaByName("DB1").setTargetSchemaName("DB1");
+            catalog.getSchemaByName("DB2").setTargetSchemaName("DB2");
+
+            config.setSrcCatalog(catalog, true);
+
+            assertThat(config.getExpEntryTableCfg("DB1", "shared").getTarget())
+                    .isEqualTo("db1_shared");
+            assertThat(config.getExpEntryTableCfg("DB1", "db1_shared").getTarget())
+                    .isEqualTo("db1_db1_shared_2");
+            assertThat(config.getExpEntryTableCfg("DB1", "db1_db1_shared").getTarget())
+                    .isEqualTo("db1_db1_shared");
+            assertThat(config.getExpEntryTableCfg("DB2", "shared").getTarget())
+                    .isEqualTo("db2_shared");
+            assertThat(config.getTargetTableSchema())
+                    .extracting(
+                            Table::getOwner, Table::getName, t -> t.getColumns().get(0).getName())
+                    .containsExactlyInAnyOrder(
+                            tuple("DB1", "db1_shared", "col_shared"),
+                            tuple("DB1", "db1_db1_shared_2", "col_prefixed"),
+                            tuple("DB1", "db1_db1_shared", "col_double"),
+                            tuple("DB2", "db2_shared", "col_db2"));
+        }
+
+        @Test
+        @DisplayName("a column lookup uses both its database and table identity")
+        void columnLookup_usesItsSchemaAndTable() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.setSourceType("xml");
+
+            Catalog catalog = new Catalog();
+            catalog.setName("DB1");
+            catalog.setDatabaseType(DatabaseType.MYSQL);
+            addTableWithColumn(catalog, "DB1", "shared", "datetime");
+            addTableWithColumn(catalog, "DB2", "shared", "text");
+
+            config.setSrcCatalog(catalog, false);
+
+            SourceColumnConfig columnConfig = config.getExpColumnCfg("DB2", "shared", "col3");
+            Column sourceColumn = config.getSrcColumnSchema("DB2", "shared", "col3");
+
+            assertThat(columnConfig).isNotNull();
+            assertThat(columnConfig.getParent().getOwner()).isEqualTo("DB2");
+            assertThat(sourceColumn.getTableOrView().getName()).isEqualTo("shared");
+            assertThat(sourceColumn.getShownDataType()).isEqualTo("text");
+        }
+
+        @Test
+        @DisplayName("rebuilding a legacy XML mapping gives each shared table its own config")
+        void legacyMappingIsReusedForOnlyOneDatabase() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.setSourceType("xml");
+            SourceEntryTableConfig legacy = selectedTable("shared", true, true);
+            legacy.setOwner(null);
+            config.addExpEntryTableCfg(legacy);
+            Catalog catalog = new Catalog();
+            catalog.setName("DB1");
+            catalog.setDatabaseType(DatabaseType.MYSQL);
+            addTableWithColumn(catalog, "DB1", "shared", "datetime");
+            addTableWithColumn(catalog, "DB2", "shared", "text");
+
+            config.setSrcCatalog(catalog, false);
+
+            assertThat(config.getExpEntryTableCfg("DB1", "shared")).isSameAs(legacy);
+            assertThat(legacy.getOwner()).isEqualTo("DB1");
+            assertThat(config.getExpEntryTableCfg("DB2", "shared"))
+                    .isNotSameAs(legacy)
+                    .extracting(SourceTableConfig::getOwner)
+                    .isEqualTo("DB2");
+        }
+
+        private void addTableWithColumn(
+                Catalog catalog, String schemaName, String tableName, String dataType) {
+            addTableWithColumn(catalog, schemaName, tableName, "col3", dataType);
+        }
+
+        private void addTableWithColumn(
+                Catalog catalog,
+                String schemaName,
+                String tableName,
+                String columnName,
+                String dataType) {
+            Schema schema = catalog.getSchemaByName(schemaName);
+            if (schema == null) {
+                schema = new Schema();
+                schema.setName(schemaName);
+                catalog.addSchema(schema);
+            }
+            Table table = new Table();
+            table.setName(tableName);
+            table.setOwner(schemaName);
+            Column column = new Column(table);
+            column.setName(columnName);
+            column.setDataType(dataType);
+            column.setShownDataType(dataType);
+            column.setPrecision(64);
+            column.setJdbcIDOfDataType("text".equals(dataType) ? Types.CLOB : Types.TIMESTAMP);
+            table.addColumn(column);
+            schema.addTable(table);
         }
 
         @Test
@@ -1843,6 +2146,35 @@ class MigrationConfigurationTest {
             config.createDumpfile(false, false);
 
             assertThat(config.getTargetSchemaFileName("hr")).isEqualTo("/out/pre/hr_schema");
+        }
+
+        @Test
+        @DisplayName("same-named tables from separate XML databases get distinct data file paths")
+        void multiDatabaseXMLDump_namesEachTableDataFileByItsDatabase() {
+            MigrationConfiguration config = new MigrationConfiguration();
+            config.setSourceType(MigrationConfiguration.XML);
+            config.setDestTypeName("unload");
+
+            Catalog catalog = new Catalog();
+            catalog.setName("dump");
+            catalog.setDatabaseType(DatabaseType.MYSQL);
+            for (String databaseName : Arrays.asList("DB1", "DB2")) {
+                Schema schema = new Schema();
+                schema.setName(databaseName);
+                Table table = new Table();
+                table.setOwner(databaseName);
+                table.setName("shared");
+                schema.addTable(table);
+                catalog.addSchema(schema);
+            }
+            config.setSrcCatalog(catalog, false);
+            config.setExp2FileOuput("pre", "/out", "UTF-8");
+
+            config.createDumpfile(false, true);
+
+            assertThat(config.getTargetTableDataFileName("dump"))
+                    .anySatisfy(path -> assertThat(path).contains("DB1.shared"))
+                    .anySatisfy(path -> assertThat(path).contains("DB2.shared"));
         }
 
         private MigrationConfiguration configWritingToFiles() {

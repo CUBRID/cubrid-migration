@@ -84,6 +84,8 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -1275,7 +1277,10 @@ public class MigrationConfiguration {
         if (isOneTableOneFile) {
             for (SourceEntryTableConfig table : expTables) {
                 this.addTargetTableDataFileName(
-                        schemaName, buildDataFileFullPath(schemaName, table.getName()));
+                        schemaName,
+                        buildDataFileFullPath(
+                                schemaName,
+                                getDataFileTableName(table.getOwner(), table.getName())));
             }
         }
         this.addTargetDataFileName(schemaName, buildDataFileFullPath(schemaName, "object"));
@@ -1435,7 +1440,8 @@ public class MigrationConfiguration {
         List<SourceEntryTableConfig> tempExpEntryTables = new ArrayList<SourceEntryTableConfig>();
         Map<String, Table> tempTarTables = new TreeMap<String, Table>();
         List<Schema> schemas = srcCatalog.getSchemas();
-        Map<String, Integer> allTablesCountMap = srcCatalog.getAllTablesCountMap();
+        Map<String, Integer> allTablesCountMap = getTableNameCountsForTarget();
+        Map<String, String> xmlTableTargetNames = getXMLTableTargetNames(schemas);
         for (Schema sourceDBSchema : schemas) {
             String prefix = "";
             if (StringUtils.isNotBlank(sourceDBSchema.getName())) {
@@ -1450,13 +1456,21 @@ public class MigrationConfiguration {
                     setc.setName(srcTable.getName());
                     setc.setComment(srcTable.getComment());
                     setc.setTargetOwner(sourceDBSchema.getTargetSchemaName());
-                    setc.setChangeTableName(
-                            isChangeObjectName(allTablesCountMap, srcTable.getName()));
-                    setc.setTarget(
-                            getTargetName(
-                                    setc.isChangeTableName(),
-                                    srcTable.getOwner(),
-                                    srcTable.getName()));
+                    String xmlTargetName =
+                            xmlTableTargetNames.get(getXMLTableIdentity(sourceDBSchema, srcTable));
+                    if (xmlTargetName != null) {
+                        setc.setChangeTableName(
+                                !xmlTargetName.equalsIgnoreCase(srcTable.getName()));
+                        setc.setTarget(xmlTargetName);
+                    } else {
+                        setc.setChangeTableName(
+                                isChangeObjectName(allTablesCountMap, srcTable.getName()));
+                        setc.setTarget(
+                                getTargetName(
+                                        setc.isChangeTableName(),
+                                        StringUtils.lowerCase(srcTable.getOwner()),
+                                        srcTable.getName()));
+                    }
                     setc.setHasPK(srcTable.hasPK());
 
                     setc.setCreateNewTable(isReset);
@@ -1465,8 +1479,14 @@ public class MigrationConfiguration {
                     setc.setMigrateData(isReset);
                     setc.setReplace(isReset);
                     setc.setEnableExpOpt(srcTable.getPk() != null);
-                } else if (sourceDBSchema.getTargetSchemaName() != null) {
-                    if (!sourceDBSchema.getTargetSchemaName().equals(setc.getTargetOwner())) {
+                } else {
+                    if (setc.getOwner() == null && isMultiDatabaseXMLDump()) {
+                        setc.setOwner(sourceDBSchema.getName());
+                    }
+                    if (sourceDBSchema.getTargetSchemaName() != null
+                            && !sourceDBSchema
+                                    .getTargetSchemaName()
+                                    .equals(setc.getTargetOwner())) {
                         setc.setTargetOwner(sourceDBSchema.getTargetSchemaName());
                     }
                 }
@@ -1549,6 +1569,92 @@ public class MigrationConfiguration {
         if (isTarSchemaDuplicate) {
             repareN21MigrationSetting();
         }
+    }
+
+    private Map<String, Integer> getTableNameCountsForTarget() {
+        if (addUserSchema || !isMultiDatabaseXMLDump()) {
+            return srcCatalog.getAllTablesCountMap();
+        }
+        // XML sources skip the online catalog's duplicate-name check.
+        Map<String, Integer> counts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (Schema schema : srcCatalog.getSchemas()) {
+            for (Table table : schema.getTables()) {
+                counts.merge(table.getName(), 1, Integer::sum);
+            }
+        }
+        return counts;
+    }
+
+    /** Build collision-free default names for tables in a multi-database XML dump. */
+    private Map<String, String> getXMLTableTargetNames(List<Schema> schemas) {
+        Map<String, String> targetNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (addUserSchema || !isMultiDatabaseXMLDump()) {
+            return targetNames;
+        }
+
+        Map<String, Integer> sourceNameCounts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (Schema schema : schemas) {
+            for (Table table : schema.getTables()) {
+                sourceNameCounts.merge(table.getName(), 1, Integer::sum);
+            }
+        }
+
+        Map<String, Integer> targetNameCounts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (Schema schema : schemas) {
+            for (Table table : schema.getTables()) {
+                String targetName = StringUtils.lowerCase(table.getName());
+                if (sourceNameCounts.get(table.getName()) > 1) {
+                    targetName = getXMLTableNameWithSchema(schema, table.getName());
+                }
+                targetNames.put(getXMLTableIdentity(schema, table), targetName);
+                targetNameCounts.merge(targetName, 1, Integer::sum);
+            }
+        }
+
+        // A prefixed duplicate can collide with an unrelated table whose original name already
+        // matches that prefix (for example DB1.shared and DB1.db1_shared).
+        for (Schema schema : schemas) {
+            for (Table table : schema.getTables()) {
+                String identity = getXMLTableIdentity(schema, table);
+                String targetName = targetNames.get(identity);
+                if (targetNameCounts.get(targetName) > 1) {
+                    targetNames.put(identity, getXMLTableNameWithSchema(schema, table.getName()));
+                }
+            }
+        }
+
+        targetNameCounts.clear();
+        for (String targetName : targetNames.values()) {
+            targetNameCounts.merge(targetName, 1, Integer::sum);
+        }
+
+        // Schema and table names can themselves combine into the same prefixed name. Add a
+        // stable numeric suffix to any remaining collision so every source table maps uniquely.
+        for (Schema schema : schemas) {
+            for (Table table : schema.getTables()) {
+                String identity = getXMLTableIdentity(schema, table);
+                String targetName = targetNames.get(identity);
+                if (targetNameCounts.get(targetName) > 1) {
+                    int suffix = 2;
+                    String uniqueName;
+                    do {
+                        uniqueName = targetName + "_" + suffix++;
+                    } while (targetNameCounts.containsKey(uniqueName));
+                    targetNameCounts.merge(targetName, -1, Integer::sum);
+                    targetNameCounts.put(uniqueName, 1);
+                    targetNames.put(identity, uniqueName);
+                }
+            }
+        }
+        return targetNames;
+    }
+
+    private String getXMLTableNameWithSchema(Schema schema, String tableName) {
+        return StringUtils.lowerCase(schema.getName() + "_" + tableName);
+    }
+
+    private String getXMLTableIdentity(Schema schema, Table table) {
+        return schema.getName() + "\u0000" + table.getName();
     }
 
     /**
@@ -1950,7 +2056,7 @@ public class MigrationConfiguration {
             return;
         }
         SourceTableConfig setc = scc.getParent();
-        Table tt = getTargetTableSchema(setc.getTarget());
+        Table tt = getTargetTableSchema(setc.getTargetOwner(), setc.getTarget());
         if (tt == null) {
             throw new IllegalArgumentException("Cant't find target table:" + setc.getTarget());
         }
@@ -3112,12 +3218,11 @@ public class MigrationConfiguration {
                 if (schema == null) {
                     return setc;
                 }
-                if (schema.equalsIgnoreCase((setc.getOwner()))) {
+                if (schema.equalsIgnoreCase(setc.getOwner())) {
                     return setc;
                 }
-                if (setc.getOwner() == null) {
+                if (result == null && setc.getOwner() == null) {
                     result = setc;
-                    break;
                 }
             }
         }
@@ -3987,6 +4092,13 @@ public class MigrationConfiguration {
         return result == null ? "UTF-8" : result;
     }
 
+    /** Resolve the target column within the target schema selected for its table. */
+    public Column getTargetColumnSchema(SourceColumnConfig column) {
+        SourceTableConfig parent = column.getParent();
+        Table table = getTargetTableSchema(parent.getTargetOwner(), parent.getTarget());
+        return table == null ? null : table.getColumnByName(column.getTarget());
+    }
+
     /**
      * Get the export column by source table name and column name
      *
@@ -4448,7 +4560,7 @@ public class MigrationConfiguration {
         }
 
         for (Table tt : this.targetTables) {
-            if (tt.getName().equalsIgnoreCase(name) && tt.getOwner().equalsIgnoreCase(owner)) {
+            if (tt.getName().equalsIgnoreCase(name) && owner.equalsIgnoreCase(tt.getOwner())) {
                 return tt;
             }
         }
@@ -5033,12 +5145,16 @@ public class MigrationConfiguration {
     }
 
     /**
-     * If source is CUBRID or MySQL, the owner will be set to NULL.
+     * Clears owners for source types that normally expose a single schema. Multi-database MySQL XML
+     * dumps keep owners to preserve each database boundary.
      *
      * <p>It is called before changing catalog of the configuration.
      */
     public void resetSchemaInfo() {
         if (srcCatalog == null || srcCatalog.getDatabaseType().isSupportMultiSchema()) {
+            return;
+        }
+        if (isMultiDatabaseXMLDump()) {
             return;
         }
         // Set schema to null and remove duplicated objects
@@ -5051,6 +5167,22 @@ public class MigrationConfiguration {
         for (SourceSequenceConfig ssc : expSerials) {
             ssc.setOwner(null);
         }
+    }
+
+    /** Qualify per-table files when one MySQL dump contains several databases. */
+    public String getDataFileTableName(String sourceOwner, String tableName) {
+        if (isMultiDatabaseXMLDump() && StringUtils.isNotEmpty(sourceOwner)) {
+            return URLEncoder.encode(sourceOwner, StandardCharsets.UTF_8) + "." + tableName;
+        }
+        return tableName;
+    }
+
+    private boolean isMultiDatabaseXMLDump() {
+        if (!sourceIsXMLDump()) {
+            return false;
+        }
+        Catalog sourceCatalog = offlineFullSrcCatalog == null ? srcCatalog : offlineFullSrcCatalog;
+        return sourceCatalog != null && sourceCatalog.getSchemas().size() > 1;
     }
 
     /**
