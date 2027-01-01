@@ -55,7 +55,6 @@ import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.TableItem;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -119,7 +118,7 @@ public class DuplicateIndexSelectorDialog extends Dialog {
                     for (int i = 0; i < group.size(); i++) {
                         SourceIndexConfig index = group.get(i);
                         List<String> columns =
-                                cfg.getSourceIndexColumns(tableConfig, index.getName());
+                                cfg.getSourceIndexColumnsWithOrder(tableConfig, index.getName());
                         data.add(
                                 new Object[] {
                                     displayedTables.add(tableConfig) ? tableName : "",
@@ -194,14 +193,12 @@ public class DuplicateIndexSelectorDialog extends Dialog {
             return "";
         }
         SourceEntryTableConfig parent = index.getParent();
-        List<String> columns =
-                parent == null
-                        ? Collections.emptyList()
-                        : cfg.getSourceIndexColumns(parent, index.getName());
-        if (columns.isEmpty()) {
+        String columnKey =
+                parent == null ? "" : cfg.getSourceIndexColumnKey(parent, index.getName());
+        if (columnKey.isEmpty()) {
             return "index:" + index.getName().toLowerCase(java.util.Locale.ROOT);
         }
-        return "columns:" + MigrationConfiguration.normalizeIndexColumnList(columns);
+        return "columns:" + columnKey;
     }
 
     public DuplicateIndexSelectorDialog(Shell parentShell, MigrationConfiguration cfg) {
@@ -427,7 +424,7 @@ public class DuplicateIndexSelectorDialog extends Dialog {
         String tableName = getDisplayTableName(table);
         String groupIdentity = tableName + "|" + columnGroupKey;
         if (unselectedColumnGroups.add(groupIdentity)) {
-            List<String> columns = cfg.getSourceIndexColumns(table, index.getName());
+            List<String> columns = cfg.getSourceIndexColumnsWithOrder(table, index.getName());
             unselectedIndexes.add(
                     new UnselectedIndexesConfirmDialog.UnselectedIndex(
                             tableName, String.join(", ", columns)));

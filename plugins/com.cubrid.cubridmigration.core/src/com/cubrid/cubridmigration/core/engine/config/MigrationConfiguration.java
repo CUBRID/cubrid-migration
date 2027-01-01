@@ -2811,11 +2811,10 @@ public class MigrationConfiguration {
             Map<String, List<SourceIndexConfig>> groups =
                     new LinkedHashMap<String, List<SourceIndexConfig>>();
             for (SourceIndexConfig index : indexes) {
-                List<String> columns = getSourceIndexColumns(tableConfig, index.getName());
-                String columnKey =
-                        columns.isEmpty()
-                                ? "index:" + index.getName().toLowerCase(Locale.ROOT)
-                                : normalizeIndexColumnList(columns);
+                String columnKey = getSourceIndexColumnKey(tableConfig, index.getName());
+                if (columnKey.isEmpty()) {
+                    columnKey = "index:" + index.getName().toLowerCase(Locale.ROOT);
+                }
                 groups.computeIfAbsent(columnKey, k -> new ArrayList<SourceIndexConfig>())
                         .add(index);
             }
@@ -2889,8 +2888,56 @@ public class MigrationConfiguration {
     /** Returns the source column names for an index, in index order. */
     public List<String> getSourceIndexColumns(
             SourceEntryTableConfig tableConfig, String indexName) {
+        Index index = findIndexForConfig(tableConfig, indexName);
+        return index == null ? new ArrayList<String>() : index.getColumnNames();
+    }
+
+    /** Like getSourceIndexColumns, but a descending column is returned as "name DESC". */
+    public List<String> getSourceIndexColumnsWithOrder(
+            SourceEntryTableConfig tableConfig, String indexName) {
+        return getColumnsWithOrder(findIndexForConfig(tableConfig, indexName));
+    }
+
+    /**
+     * Returns the key used to find duplicate indexes: each column's name and its direction are kept
+     * apart, so a column named "a DESC" does not match column a sorted DESC. Empty when the index
+     * is not found.
+     */
+    public String getSourceIndexColumnKey(SourceEntryTableConfig tableConfig, String indexName) {
+        return getIndexColumnKey(findIndexForConfig(tableConfig, indexName));
+    }
+
+    private static String getIndexColumnKey(Index index) {
+        List<String> keyParts = new ArrayList<String>();
+        if (index != null) {
+            List<String> columns = index.getColumnNames();
+            List<Boolean> orders = index.getColumnOrderRules();
+            for (int i = 0; i < columns.size(); i++) {
+                keyParts.add((Boolean.FALSE.equals(orders.get(i)) ? "-" : "+") + columns.get(i));
+            }
+        }
+        return normalizeIndexColumnList(keyParts);
+    }
+
+    private static List<String> getColumnsWithOrder(Index index) {
+        List<String> result = new ArrayList<String>();
+        if (index == null) {
+            return result;
+        }
+        List<String> columns = index.getColumnNames();
+        List<Boolean> orders = index.getColumnOrderRules();
+        for (int i = 0; i < columns.size(); i++) {
+            result.add(
+                    Boolean.FALSE.equals(orders.get(i))
+                            ? columns.get(i) + " DESC"
+                            : columns.get(i));
+        }
+        return result;
+    }
+
+    private Index findIndexForConfig(SourceEntryTableConfig tableConfig, String indexName) {
         if (tableConfig == null || StringUtils.isBlank(indexName)) {
-            return new ArrayList<String>();
+            return null;
         }
         if (srcCatalog != null) {
             Table sourceTable = getSrcTableSchema(tableConfig.getOwner(), tableConfig.getName());
@@ -2917,7 +2964,7 @@ public class MigrationConfiguration {
             if (sourceTable != null) {
                 for (Index sourceIndex : sourceTable.getIndexes()) {
                     if (StringUtils.equalsIgnoreCase(sourceIndex.getName(), indexName)) {
-                        return sourceIndex.getColumnNames();
+                        return sourceIndex;
                     }
                 }
             }
@@ -2960,11 +3007,9 @@ public class MigrationConfiguration {
                     }
                 }
             }
-            if (targetIndex != null) {
-                return targetIndex.getColumnNames();
-            }
+            return targetIndex;
         }
-        return new ArrayList<String>();
+        return null;
     }
 
     /**
@@ -2984,11 +3029,10 @@ public class MigrationConfiguration {
             }
             Set<String> columnKeys = new HashSet<String>();
             for (SourceIndexConfig index : indexes) {
-                List<String> columns = getSourceIndexColumns(tableConfig, index.getName());
-                String columnKey =
-                        columns.isEmpty()
-                                ? "index:" + index.getName().toLowerCase(Locale.ROOT)
-                                : normalizeIndexColumnList(columns);
+                String columnKey = getSourceIndexColumnKey(tableConfig, index.getName());
+                if (columnKey.isEmpty()) {
+                    columnKey = "index:" + index.getName().toLowerCase(Locale.ROOT);
+                }
                 if (!columnKeys.add(columnKey)) {
                     return true;
                 }
@@ -3039,10 +3083,10 @@ public class MigrationConfiguration {
 
         // Keep a final guard at the target schema boundary. Name mappings can differ
         // between the source and target schema, but CUBRID treats indexes on the same
-        // ordered column list as duplicates regardless of their names.
+        // ordered column list (and ASC/DESC) as duplicates regardless of their names.
         Map<String, List<Index>> indexesByColumns = new LinkedHashMap<String, List<Index>>();
         for (Index index : targetTable.getIndexes()) {
-            String columnKey = normalizeIndexColumnList(index.getColumnNames());
+            String columnKey = getIndexColumnKey(index);
             List<Index> sameColumns = indexesByColumns.get(columnKey);
             if (sameColumns == null) {
                 sameColumns = new ArrayList<Index>();
