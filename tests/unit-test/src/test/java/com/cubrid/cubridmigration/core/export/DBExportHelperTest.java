@@ -51,7 +51,7 @@ class DBExportHelperTest {
     static Stream<Arguments> declaredPaging() {
         return Stream.of(
                 Arguments.of("CUBRID", DatabaseType.CUBRID, true),
-                Arguments.of("Tibero", DatabaseType.TIBERO, true),
+                Arguments.of("Tibero", DatabaseType.TIBERO, false),
                 Arguments.of("Oracle", DatabaseType.ORACLE, false),
                 Arguments.of("MySQL", DatabaseType.MYSQL, false),
                 Arguments.of("MariaDB", DatabaseType.MARIADB, false),
@@ -69,7 +69,7 @@ class DBExportHelperTest {
     class IsPagingSupported {
 
         @ParameterizedTest(name = "[{index}] {0} -> {2}")
-        @DisplayName("only CUBRID and Tibero page; every other dialect reads a query in one go")
+        @DisplayName("only CUBRID pages; every other dialect reads a query in one go")
         @MethodSource("com.cubrid.cubridmigration.core.export.DBExportHelperTest#declaredPaging")
         void eachDialect_declaresExpectedPagingSupport(
                 String label, DatabaseType type, boolean expected) {
