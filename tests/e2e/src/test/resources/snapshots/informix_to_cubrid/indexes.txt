@@ -3,5 +3,5 @@
  INFORMIX   | e2e_employee   | 103_18                    | manager_id    | 0         | ASC      | <NULL>
  INFORMIX   | e2e_order      | 101_8                     | customer_id   | 0         | ASC      | <NULL>
  INFORMIX   | e2e_order      | idx_e2e_order_status      | order_status  | 0         | ASC      | <NULL>
- INFORMIX   | e2e_order      | idxd_e2e_order_ordered_at | ordered_at    | 0         | ASC      | <NULL>
+ INFORMIX   | e2e_order      | idxd_e2e_order_ordered_at | ordered_at    | 0         | DESC     | <NULL>
  INFORMIX   | e2e_order_line | 102_13                    | order_id      | 0         | ASC      | <NULL>
