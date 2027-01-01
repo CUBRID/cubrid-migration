@@ -155,6 +155,7 @@ public class MigrationReportEditorPart extends EditorPart {
                         }
                         new ShowTextDialog(
                                         MigrationReportEditorPart.this.getSite().getShell(),
+                                        Messages.lblErrorLog,
                                         ((ErrorLogEntry) selected).getDetail())
                                 .open();
                     }
@@ -255,6 +256,7 @@ public class MigrationReportEditorPart extends EditorPart {
                         ShowTextDialog dialog =
                                 new ShowTextDialog(
                                         MigrationReportEditorPart.this.getSite().getShell(),
+                                        Messages.ddlDialogShellText,
                                         message);
                         dialog.open();
                     }
