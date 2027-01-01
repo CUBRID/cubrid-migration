@@ -50,6 +50,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -220,6 +221,7 @@ public class FileMergeRunnable implements Runnable, IMigrationTask {
             fos.flush();
         } catch (IOException e) {
             LOG.error("Failed to write XLSX file: " + targetFile, e);
+            throw new UncheckedIOException(e);
         } finally {
             try {
                 wb.close();

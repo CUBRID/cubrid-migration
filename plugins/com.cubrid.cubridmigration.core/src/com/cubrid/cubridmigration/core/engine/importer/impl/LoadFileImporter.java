@@ -41,6 +41,7 @@ import com.cubrid.cubridmigration.core.engine.MigrationStatusManager;
 import com.cubrid.cubridmigration.core.engine.config.SourceSQLTableConfig;
 import com.cubrid.cubridmigration.core.engine.config.SourceTableConfig;
 import com.cubrid.cubridmigration.core.engine.event.ImportRecordsEvent;
+import com.cubrid.cubridmigration.core.engine.event.MigrationErrorEvent;
 import com.cubrid.cubridmigration.core.engine.exception.BreakMigrationException;
 import com.cubrid.cubridmigration.core.engine.exception.NormalMigrationException;
 import com.cubrid.cubridmigration.core.engine.task.FileMergeRunnable;
@@ -279,7 +280,11 @@ public class LoadFileImporter extends OfflineImporter {
      * @param fileFullName the XLSX file to save
      */
     protected void flushAndCloseXlsx(String fileFullName) {
-        FileMergeRunnable.flushAndCloseXLSX(fileFullName);
+        try {
+            FileMergeRunnable.flushAndCloseXLSX(fileFullName);
+        } catch (RuntimeException ex) {
+            eventHandler.handleEvent(new MigrationErrorEvent(new BreakMigrationException(ex)));
+        }
     }
 
     /** Ensure header exists at the top of a target data file. */
@@ -346,7 +351,8 @@ public class LoadFileImporter extends OfflineImporter {
                 // Full name will be changed.
                 es.nextFile();
                 if (config.targetIsXLSX()) {
-                    flushAndCloseXlsx(prevFile);
+                    // Queue the save behind the file's merges, which may not have run yet.
+                    cmTaskService.execute(() -> flushAndCloseXlsx(prevFile));
                 }
             }
             final String fileTableFullName = es.fileTableFullName;
