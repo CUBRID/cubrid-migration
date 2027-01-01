@@ -413,6 +413,37 @@ class Oracle2CUBRIDTranformHelperTest {
             assertThat(target.isDefaultIsExpression()).isFalse();
         }
 
+        @ParameterizedTest(name = "[{index}] {0} -> {1}")
+        @DisplayName("escapes in Oracle Unicode literals are decoded to the stored characters")
+        @CsvSource(
+                quoteCharacter = '"',
+                value = {
+                    "u'caf\\00E9', 'caf\u00E9'",
+                    "U'caf\\00e9', 'caf\u00E9'",
+                    "(u'a\\\\b'), 'a\\b'",
+                    "u'\\D83D\\DE00', '\uD83D\uDE00'",
+                    "u'it\\0027s', 'it''s'",
+                    "u'a\\00Zb', 'a\\00Zb'",
+                    "u'caf\\00E9' || 'x', 'caf\u00E9x'",
+                    "'a\\00E9' || u'\\00E9', 'a\\00E9\u00E9'",
+                })
+        void unicodeLiteralEscape_isDecoded(String oracleDefault, String expected) {
+            Column target = converted("NVARCHAR2", 20, oracleDefault);
+
+            assertThat(target.getDefaultValue()).isEqualTo(expected);
+            assertThat(target.isDefaultIsExpression()).isFalse();
+        }
+
+        @ParameterizedTest(name = "[{index}] {0}")
+        @DisplayName("backslashes in plain string literals are kept as written")
+        @ValueSource(strings = {"'caf\\00E9'", "'a\\\\b'", "'C:\\temp'"})
+        void plainLiteralBackslash_isKept(String oracleDefault) {
+            Column target = converted("VARCHAR2", 20, oracleDefault);
+
+            assertThat(target.getDefaultValue()).isEqualTo(oracleDefault);
+            assertThat(target.isDefaultIsExpression()).isFalse();
+        }
+
         @ParameterizedTest(name = "[{index}] {0}")
         @DisplayName("compound expressions are not damaged by outer parenthesis removal")
         @ValueSource(

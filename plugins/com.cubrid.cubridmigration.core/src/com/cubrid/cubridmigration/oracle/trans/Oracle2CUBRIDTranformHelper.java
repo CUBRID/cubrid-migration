@@ -506,8 +506,10 @@ public class Oracle2CUBRIDTranformHelper extends DBTransformHelper {
         while (isEnclosedByParentheses(trimmed)) {
             trimmed = trimmed.substring(1, trimmed.length() - 1).trim();
         }
-        if (ORACLE_UNICODE_LITERAL_PATTERN.matcher(trimmed).matches()) {
-            return trimmed.substring(1);
+        Matcher unicodeLiteralMatcher = ORACLE_UNICODE_LITERAL_PATTERN.matcher(trimmed);
+        if (unicodeLiteralMatcher.matches()) {
+            String value = decodeUnicodeEscapes(unicodeLiteralMatcher.group(1).replace("''", "'"));
+            return "'" + value.replace("'", "''") + "'";
         }
         if (EMPTY_LOB_PATTERN.matcher(trimmed).matches()) {
             return null;
@@ -545,7 +547,9 @@ public class Oracle2CUBRIDTranformHelper extends DBTransformHelper {
                 expectTerm = true;
                 concatenated = true;
             } else if (expectTerm && matcher.group(2) != null) {
-                value.append(matcher.group(2).replace("''", "'"));
+                String literal = matcher.group(2).replace("''", "'");
+                boolean unicodeLiteral = token.charAt(0) == 'u' || token.charAt(0) == 'U';
+                value.append(unicodeLiteral ? decodeUnicodeEscapes(literal) : literal);
                 expectTerm = false;
             } else {
                 return null;
@@ -555,6 +559,26 @@ public class Oracle2CUBRIDTranformHelper extends DBTransformHelper {
             return null;
         }
         return "'" + value.toString().replace("'", "''") + "'";
+    }
+
+    /** Decodes Oracle u'' escapes: {@code \XXXX} is a UTF-16 code unit, {@code \\} a backslash. */
+    private static String decodeUnicodeEscapes(String value) {
+        StringBuilder decoded = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' && i + 1 < value.length() && value.charAt(i + 1) == '\\') {
+                decoded.append('\\');
+                i++;
+            } else if (c == '\\'
+                    && i + 4 < value.length()
+                    && value.substring(i + 1, i + 5).matches("[0-9A-Fa-f]{4}")) {
+                decoded.append((char) Integer.parseInt(value.substring(i + 1, i + 5), 16));
+                i += 4;
+            } else {
+                decoded.append(c);
+            }
+        }
+        return decoded.toString();
     }
 
     /**
